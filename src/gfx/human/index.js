@@ -3,7 +3,7 @@
 // roughness/metal maps. Cloth tails and long hair ride on short spring bone chains for secondary motion.
 import { BONES, REST, pose, makePose, blendPose, copyPose, STRIDE_WALK, STRIDE_RUN } from './anim.js';
 import { shellsFor, geometryKey, lookKey } from './looks.js';
-import { paintAtlas, paintFace, buildHeightRough, heightToNormal, NORMAL_STRENGTH } from './paint.js';
+import { paintAtlas, paintFace, buildHeightRough, heightToNormal, NORMAL_STRENGTH, composeCloth } from './paint.js';
 import { buildHeadgear, buildSashTail, EXTRA_BONES } from './headgear.js';
 import { createProps, paintPropsAtlas, PROP_CELL } from './props.js';
 import { rng } from './looks.js';
@@ -29,7 +29,7 @@ export function parseGlb(buf) {
 
 // tier: 'low' keeps the 1,500-triangle head of hero.glb; 'medium' and 'high' lazily load the Blender head pack (assets/characters/high) after the kit exists and swap
 // every live human's head when it arrives (high uses the larger skin maps). waitHigh: resolve only after the pack is loaded (studio shots, tests).
-export async function createHumanKit(THREE, { url = new URL('../../../assets/characters/hero.glb', import.meta.url).href, atlas = 512, anisotropy = 4, buffer, tier, highBase = new URL('../../../assets/characters/high/', import.meta.url).href, waitHigh = false, maxHigh } = {}) {
+export async function createHumanKit(THREE, { url = new URL('../../../assets/characters/hero.glb', import.meta.url).href, atlas = 512, anisotropy = 4, buffer, tier, highBase = new URL('../../../assets/characters/high/', import.meta.url).href, clothUrl = new URL('../../../assets/characters/cloth_normal.webp', import.meta.url).href, waitHigh = false, maxHigh } = {}) {
   if (!tier) tier = typeof navigator !== 'undefined' && /Mobi|Android/i.test(navigator.userAgent || '') ? 'medium' : 'high';
   const buf = buffer || await (await fetch(url)).arrayBuffer(); const { json, acc } = parseGlb(buf); const ex = json.asset.extras;
   const prim = json.meshes[0].primitives[0]; const nv = json.accessors[prim.attributes.POSITION].count;
@@ -42,7 +42,13 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
   const head = ex.head; const hipsY = W('hips_root')[1];
   // ---- shared textures ----
   const lin = (data, S) => { const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = anisotropy; t.flipY = false; t.needsUpdate = true; return t; };
-  const hr = buildHeightRough(atlas); const normalTex = lin(heightToNormal(hr.h, atlas, (k) => NORMAL_STRENGTH[k] * (atlas / 512)), atlas); const ormTex = lin(hr.orm, atlas);
+  const hr = buildHeightRough(atlas); let nrm = heightToNormal(hr.h, atlas, (k) => NORMAL_STRENGTH[k] * (atlas / 512)); let nrmSize = atlas;
+  // fold normals baked in Blender for the cloth cells (optional: without them the procedural folds stay)
+  if (clothUrl && typeof createImageBitmap === 'function' && typeof document !== 'undefined') {
+    try { const CS = tier === 'high' ? 1024 : 512; const bmp = await createImageBitmap(await (await fetch(clothUrl)).blob()); const cv = Object.assign(document.createElement('canvas'), { width: CS, height: CS }); const cg = cv.getContext('2d', { willReadFrequently: true }); cg.drawImage(bmp, 0, 0, CS, CS);
+      const c = composeCloth(nrm, atlas, cg.getImageData(0, 0, CS, CS).data, CS); nrm = c.data; nrmSize = c.size; } catch (e) { console.warn('cloth fold normals unavailable, keeping the procedural folds', e); }
+  }
+  const normalTex = lin(nrm, nrmSize); const ormTex = lin(hr.orm, atlas);
   const propsCanvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 }); paintPropsAtlas(propsCanvas.getContext('2d'), 256);
   const propsMap = new THREE.CanvasTexture(propsCanvas); propsMap.flipY = false; propsMap.colorSpace = THREE.SRGBColorSpace; propsMap.anisotropy = 2;
   const propsOrm = (() => { const d = new Uint8Array(4 * 4 * 4); const set = (cell, rough, metal) => { const [cx, cy] = PROP_CELL[cell]; const o = (cy * 4 + cx) * 4; d[o] = 255; d[o + 1] = Math.round(rough * 255); d[o + 2] = Math.round(metal * 255); d[o + 3] = 255; }; for (const c of Object.keys(PROP_CELL)) set(c, 0.8, 0); set('steel', 0.34, 1); set('brass', 0.3, 1); set('leather', 0.6, 0); set('wood', 0.7, 0); const t = new THREE.DataTexture(d, 4, 4, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.NearestFilter; t.flipY = false; t.needsUpdate = true; return t; })();
@@ -79,12 +85,12 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
   function geometryFor(L, hp = !!high) {
     const key = geometryKey(L) + (hp ? '#hp' : ''); let G = geoCache.get(key); if (G) return G;
     const sel = shellsFor(L); if (hp) sel.groups = sel.groups.filter((g) => g !== 'head'); const ranges = [];
-    for (const g of sel.groups) ranges.push([ex.groups[g].first, ex.groups[g].count]);
-    for (const s of sel.shells) if (s !== 'body') ranges.push([ex.shells[s].first, ex.shells[s].count]);
+    for (const g of sel.groups) if (ex.groups[g]) ranges.push([ex.groups[g].first, ex.groups[g].count]);
+    for (const s of sel.shells) if (s !== 'body' && ex.shells[s]) ranges.push([ex.shells[s].first, ex.shells[s].count]);
     if (!L.female) { // a male chest: the garment shells over the chest are flattened a little (the base mesh is neutral)
       for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; if (!sv) continue; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = base.pos[i * 3 + 1]; if (y > 1.05 && y < 1.34 && Math.abs(base.pos[i * 3]) < 0.19 && base.pos[i * 3 + 2] > 0.14) { /* applied to the copy below */ } } }
     }
-    const hg = buildHeadgear(head, { hair: hp ? 'none' : L.hair.style, headgear: L.headgear.type, carry: L.carry });
+    const hg = buildHeadgear(head, { hair: hp ? 'none' : L.hair.style, headgear: L.headgear.type, carry: L.carry, wrap: !ex.shells[L.headgear.type] });
     if (hp && hairNames(L).some((n) => /long|braid/.test(n))) hg.extra.push({ names: EXTRA_BONES.hair, parent: 'head', at: [0, hg.E.cy - hg.E.ry * 0.5, hg.E.cz - hg.E.rz * 0.8], step: -0.11 });
     const parts = [hg]; if (L.sash && L.role !== 'hero' && L.sash === 'tail') parts.push(buildSashTail(W('hips')[1] + 0.02));
     const extra = parts.flatMap((p) => p.extra); const boneNamesAll = [...names, ...extraBoneNames(extra)];

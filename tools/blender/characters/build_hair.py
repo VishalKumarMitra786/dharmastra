@@ -41,6 +41,6 @@ def main():
     bpy.ops.export_scene.gltf(filepath=path, export_format='GLB', use_selection=False, export_apply=False, export_morph=False, export_skins=True, export_materials='NONE', export_image_format='NONE',
         export_cameras=False, export_lights=False, export_yup=True, export_attributes=False, export_animations=False, export_extras=False)
     glbpatch.compact(path, hair=True)
-    Image.fromarray(PT.hair_atlas()).save(os.path.join(outdir, 'hair_strands.webp'), 'WEBP', quality=76, method=6)
+    Image.fromarray(PT.hair_atlas()).save(os.path.join(outdir, 'hair_strands.webp'), 'WEBP', quality=60, alpha_quality=45, method=6)
     print({f: os.path.getsize(os.path.join(outdir, f)) for f in ('hair.glb', 'hair_strands.webp')})
 main()

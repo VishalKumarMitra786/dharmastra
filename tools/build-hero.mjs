@@ -21,7 +21,7 @@ const RAW = 'https://raw.githubusercontent.com/makehumancommunity/makehuman/mast
 const OUT = join(ROOT, 'assets/characters');
 // Target triangles. The whole hero (soldier with armour and a helmet) must stay under about 6,000 including headgear.
 const ARM_K = 1.2; // arm length factor, see the stretch below
-const BODY_TARGET = { head: 1500, hands: 1000, armup: 120, torso: 520, thigh: 140, shin: 180, foot: 72 };
+const BODY_TARGET = { head: 1500, hands: 1000, armup: 120, torso: 520, thigh: 140, shin: 180, foot: 200 };
 const GARMENT_TARGET = { tunic: 650, sash: 96, cuirass: 360, dhoti: 360, dhotiLong: 420, shoes: 240 };
 
 const SOURCES = [['LICENSE.md'], ['LICENSE.ASSETS.md'], ['makehuman/data/3dobjs/base.obj'], ['makehuman/data/rigs/default.mhskel'], ['makehuman/data/rigs/default_weights.mhw']];
@@ -292,8 +292,21 @@ async function main() {
   }
   console.log('triangles: ' + parts.map((p) => `${p.name} ${p.sh.T.length / 3}`).join(', '));
 
+  // Blender-built garments, hands, sandals and headwear (tools/blender/characters/garments.py): replace the cut-from-the-body shells of the same name.
+  // Their positions are already in model space (metres, arms stretched), so they skip the transform below.
+  const GAR = join(ROOT, 'tools/blender/characters/out/garments.json'); let blenderHands = false;
+  if (existsSync(GAR) && !process.env.HERO_NO_BLENDER) {
+    const G = JSON.parse(readFileSync(GAR, 'utf8')); const keepIdx = (name) => KEEP.findIndex((mh) => gameName(mh) === name);
+    for (const [name, g] of Object.entries(G)) {
+      const n = g.P.length / 3; const W = g.W.map((ws) => ws.map(([b, w]) => { const k = keepIdx(b); if (k < 0) fail('garment bone not in the rig: ' + b); return [k, w]; }));
+      const sh = { raw: true, P: Float32Array.from(g.P), N: Float32Array.from(g.N), UV: Float32Array.from(g.UV), T: Uint32Array.from(g.T), W, AO: Float32Array.from(g.AO), dom: W.map((w) => w[0][0]), slot: g.slot, name };
+      const at = parts.findIndex((q) => q.name === name); if (at >= 0) parts[at] = { sh, name }; else parts.push({ sh, name }); if (name === 'hands') blenderHands = true; void n;
+    }
+    console.log('blender parts: ' + Object.entries(G).map(([k, g]) => `${k} ${g.T.length / 3}`).join(', '));
+  }
   // ---------------- body groups: sort triangles by group so a variant can drop covered skin ----------------
-  const SORT_GROUPS = [...GROUPS, 'torsoTop']; const bodyGroups = {}; { const byG = {}; for (const g of SORT_GROUPS) byG[g] = []; for (let t = 0; t < rb.T.length; t += 3) { let g = triGroup(rb.T, t, rb.dom); if (g === 'torso' && Math.max(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) > 5.3) g = 'torsoTop'; byG[g].push(rb.T[t], rb.T[t + 1], rb.T[t + 2]); } let o = 0; const T2 = []; for (const g of SORT_GROUPS) { bodyGroups[g] = [o, byG[g].length]; T2.push(...byG[g]); o += byG[g].length; } rb.T = Uint32Array.from(T2); }
+  const SORT_GROUPS = [...GROUPS, 'torsoTop', 'neck']; const bodyGroups = {}; { const byG = {}; for (const g of SORT_GROUPS) byG[g] = []; for (let t = 0; t < rb.T.length; t += 3) { let g = triGroup(rb.T, t, rb.dom); if (g === 'head' && Math.min(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) < 5.72) g = 'neck'; // the base of the neck stays when the High head replaces the head group
+    if (g === 'torso' && Math.max(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) > 4.55) g = 'torsoTop'; byG[g].push(rb.T[t], rb.T[t + 1], rb.T[t + 2]); } if (blenderHands) byG.hands = []; let o = 0; const T2 = []; for (const g of SORT_GROUPS) { bodyGroups[g] = [o, byG[g].length]; T2.push(...byG[g]); o += byG[g].length; } rb.T = Uint32Array.from(T2); }
 
   // ---------------- merge into one vertex buffer ----------------
   const nv = parts.reduce((a, p) => a + p.sh.P.length / 3, 0); const ni = parts.reduce((a, p) => a + p.sh.T.length, 0);
@@ -333,11 +346,12 @@ async function main() {
     const n = sh.P.length / 3; const isBody = name === 'body'; const start = io;
     for (let k = 0; k < n; k++) {
       const o = vo + k; const x = sh.P[k * 3]; const y = sh.P[k * 3 + 1]; const z = sh.P[k * 3 + 2];
-      const aw = sh.W[k].reduce((a, [b, w]) => a + (armSet.has(b) ? w : 0), 0); const [px, py, pz] = aw > 0 ? armShift([x, y, z], x > 0 ? 'L' : 'R', aw) : [x, y, z];
-      pos[o * 3] = Math.round(px / 10 * 2048) / 2048; pos[o * 3 + 1] = Math.round((py - yFloor) / 10 * 2048) / 2048; pos[o * 3 + 2] = Math.round(pz / 10 * 2048) / 2048;
+      if (sh.raw) { for (let c = 0; c < 3; c++) pos[o * 3 + c] = Math.round(sh.P[k * 3 + c] * 2048) / 2048; }
+      else { const aw = sh.W[k].reduce((a, [b, w]) => a + (armSet.has(b) ? w : 0), 0); const [px, py, pz] = aw > 0 ? armShift([x, y, z], x > 0 ? 'L' : 'R', aw) : [x, y, z];
+        pos[o * 3] = Math.round(px / 10 * 2048) / 2048; pos[o * 3 + 1] = Math.round((py - yFloor) / 10 * 2048) / 2048; pos[o * 3 + 2] = Math.round(pz / 10 * 2048) / 2048; }
       for (let c = 0; c < 3; c++) nor[o * 4 + c] = Math.round(Math.max(-1, Math.min(1, sh.N[k * 3 + c])) * 127);
       const headVert = isBody && GROUP_OF.get(sh.dom[k]) === 'head';
-      const [u, v] = uvOf({ slot: sh.slot, name, uv: sh.uv, headVert }, x, y, z); uvs[o * 2] = Math.round(u * 65535); uvs[o * 2 + 1] = Math.round(v * 65535);
+      const [u, v] = sh.raw ? [sh.UV[k * 2], sh.UV[k * 2 + 1]] : uvOf({ slot: sh.slot, name, uv: sh.uv, headVert }, x, y, z); uvs[o * 2] = Math.round(Math.min(1, Math.max(0, u)) * 65535); uvs[o * 2 + 1] = Math.round(Math.min(1, Math.max(0, v)) * 65535);
       { const f = headVert ? Math.max(0, Math.min(1, Math.max((0.9 - z) / 0.3, (Math.abs(x) - 0.5) / 0.25, (6.3 - y) / 0.3, (y - 7.7) / 0.3))) : 1; paint[o * 4] = Math.round(255 * (headVert ? 0.45 + 0.55 * f : 1)); paint[o * 4 + 1] = Math.round(255 * sh.AO[k]); }
       const ws = sh.W[k]; const q = ws.map(([, w]) => Math.round(w * 255)); const big = q.indexOf(Math.max(...q)); q[big] += 255 - q.reduce((a, b) => a + b, 0);
       ws.forEach(([b], c) => { jnt[o * 4 + c] = b; wgt[o * 4 + c] = q[c]; });
@@ -357,6 +371,10 @@ async function main() {
 
   // ---------------- skeleton ----------------
   const bones = KEEP.map((mh) => { let h = plan.headOf(mh); if (/^(upperarm01|lowerarm01|wrist|finger)/.test(mh)) h = armShift(h, mh.slice(-1), 1); return { mh, name: gameName(mh), world: [h[0] / 10, (h[1] - yFloor) / 10, h[2] / 10], parent: plan.keepParent(mh) }; });
+  // Hand-off to the Blender garment pass (tools/blender/characters/garments.py): the full-resolution body in model space (metres, floor at y = 0, arms already stretched) with weights by bone name.
+  { const toM = (k) => { const x = body.P[k * 3]; const y = body.P[k * 3 + 1]; const z = body.P[k * 3 + 2]; const aw = body.W[k].reduce((a, [b, w]) => a + (armSet.has(b) ? w : 0), 0); const [px, py, pz] = aw > 0 ? armShift([x, y, z], x > 0 ? 'L' : 'R', aw) : [x, y, z]; return [px / 10, (py - yFloor) / 10, pz / 10]; };
+    const P = []; for (let k = 0; k < body.P.length / 3; k++) P.push(...toM(k).map((v) => +v.toFixed(5)));
+    writeFileSync(process.env.HERO_DUMP || '/tmp/hero-cache/body_full.json', JSON.stringify({ P, T: [...body.T], W: body.W.map((ws) => ws.map(([b, w]) => [gameName(KEEP[b]), +w.toFixed(4)])), bones: bones.map((b) => ({ name: b.name, at: b.world, parent: b.parent ? bones.find((q) => q.mh === b.parent).name : null })), head: headFrame })); }
   writeGlb({ bones, pos, nor, uvs, paint, jnt, wgt, idx, manifest, extras: { shells: shellTable, groups: groupsOut, head: headFrame, cells: CELL, slotCell: SLOT_CELL, atlasCells: 4, floorDm: +yFloor.toFixed(4), note: 'Index table for variants: a human is the body groups it shows plus the garment shells it wears. Positions are rounded to 1/2048 m.' } });
   mkdirSync(OUT, { recursive: true });
   copyFileSync(join(CACHE, 'LICENSE.md'), join(OUT, 'makehuman-LICENSE.md')); copyFileSync(join(CACHE, 'LICENSE.ASSETS.md'), join(OUT, 'makehuman-LICENSE.ASSETS.md'));

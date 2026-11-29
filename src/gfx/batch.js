@@ -19,6 +19,21 @@ export function smoothHullNormals(geo) {
   return geo;
 }
 
+// Vertex-clustering decimation for far LODs: snaps every vertex to a grid of `q` units, keeps the first vertex of each cell (with its normal, colour and uv),
+// and drops triangles that collapse. The grid is global, so neighbouring chunks stay watertight. Input is non-indexed.
+export function clusterLod(THREE, g, q) {
+  const pos = g.attributes.position; const nor = g.attributes.normal; const col = g.attributes.color; const uv = g.attributes.uv; const n = pos.count;
+  const key = new Array(n); const cellIdx = new Map(); const keep = [];
+  for (let i = 0; i < n; i++) { const nx = nor.getX(i); const ny = nor.getY(i); const nz = nor.getZ(i); const ax = Math.abs(nx); const ay = Math.abs(ny); const az = Math.abs(nz); const face = ax > ay && ax > az ? (nx > 0 ? 0 : 1) : ay > az ? (ny > 0 ? 2 : 3) : (nz > 0 ? 4 : 5); // faces stay apart so uv islands do not smear
+    const k = Math.round(pos.getX(i) / q) + ',' + Math.round(pos.getY(i) / q) + ',' + Math.round(pos.getZ(i) / q) + ',' + face; key[i] = k; if (!cellIdx.has(k)) { cellIdx.set(k, keep.length); keep.push(i); } }
+  const idx = []; for (let t = 0; t < n; t += 3) { const a = cellIdx.get(key[t]); const b = cellIdx.get(key[t + 1]); const c = cellIdx.get(key[t + 2]); if (a !== b && b !== c && a !== c) idx.push(a, b, c); }
+  if (!idx.length) return null;
+  const m = keep.length; const P = new Float32Array(m * 3); const N = new Float32Array(m * 3); const C = new Float32Array(m * 3); const U = new Float32Array(m * 2);
+  for (let j = 0; j < m; j++) { const i = keep[j]; P[j * 3] = Math.round(pos.getX(i) / q) * q; P[j * 3 + 1] = Math.round(pos.getY(i) / q) * q; P[j * 3 + 2] = Math.round(pos.getZ(i) / q) * q; N[j * 3] = nor.getX(i); N[j * 3 + 1] = nor.getY(i); N[j * 3 + 2] = nor.getZ(i); if (col) { C[j * 3] = col.getX(i); C[j * 3 + 1] = col.getY(i); C[j * 3 + 2] = col.getZ(i); } if (uv) { U[j * 2] = uv.getX(i); U[j * 2 + 1] = uv.getY(i); } }
+  const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.BufferAttribute(N, 3)); o.setAttribute('color', new THREE.BufferAttribute(C, 3)); o.setAttribute('uv', new THREE.BufferAttribute(U, 2)); o.setIndex(idx); o.computeBoundingSphere();
+  return o;
+}
+
 export class Batch {
   constructor(THREE, shadeFns = {}) { this.T = THREE; this.lists = new Map(); this.src = new Map(); this.o = new THREE.Object3D(); this.o.rotation.order = 'YXZ'; this.c = new THREE.Color(); this.shadeFns = shadeFns; }
   // Add a copy of `geometry` at (x,y,z) with scale, tint colour (hex) and rotation (radians). Returns this.
@@ -49,6 +64,19 @@ export class Batch {
     const g = this.T.mergeGeometries(list); list.forEach((x) => x.dispose()); this.lists.set(key, []);
     if (hull) smoothHullNormals(g);
     return g;
+  }
+  // Round 8: like merged(), but split into square cells of `cell` units, so each piece can be frustum-culled, shadow-culled and distance-LODed on its
+  // own (one city-wide mesh per key never culls). Returns [{ geometry, cx, cz, r }] (cell centre of the geometry's bounds, radius of its bounding sphere).
+  mergedChunks(key, hull = false, cell = 420, lodQ = 0) {
+    const list = this.lists.get(key); if (!list || !list.length) return [];
+    const cells = new Map();
+    for (const g of list) { g.computeBoundingBox(); const b = g.boundingBox; const k = Math.floor((b.min.x + b.max.x) / 2 / cell) + ',' + Math.floor((b.min.z + b.max.z) / 2 / cell); let a = cells.get(k); if (!a) cells.set(k, a = []); a.push(g); }
+    const out = [];
+    for (const a of cells.values()) {
+      const g = this.T.mergeGeometries(a); a.forEach((x) => x.dispose()); if (hull) smoothHullNormals(g);
+      g.computeBoundingSphere(); const c = g.boundingSphere.center; out.push({ geometry: g, cx: c.x, cz: c.z, r: g.boundingSphere.radius, lod: null, lod2: lodQ ? clusterLod(this.T, g, lodQ) : null });
+    }
+    this.lists.set(key, []); return out;
   }
   dispose() { this.src.forEach((g, k) => { if (g !== k) g.dispose(); }); this.src.clear(); this.lists.clear(); }
 }

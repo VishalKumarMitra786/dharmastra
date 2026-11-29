@@ -18,10 +18,14 @@ def style(S, name, seed=5):
     x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
     if name in ('crop', 'short', 'long', 'bun', 'topknot', 'braid'):
         top = y > 1.60 if name == 'topknot' else np.ones(len(pts), bool)
-        cfg = {'crop': dict(n=700, L=(0.012, 0.022), w=(0.020, 0.010), lift=0.005), 'short': dict(n=760, L=(0.03, 0.058), w=(0.024, 0.012), lift=0.011),
-               'long': dict(n=640, L=(0.30, 0.42), w=(0.036, 0.016), lift=0.011), 'bun': dict(n=560, L=(0.05, 0.10), w=(0.026, 0.013), lift=0.009),
-               'topknot': dict(n=480, L=(0.04, 0.08), w=(0.026, 0.013), lift=0.008), 'braid': dict(n=560, L=(0.06, 0.1), w=(0.028, 0.013), lift=0.009)}[name]
-        ids = _roots(S, rng, cfg['n'], scalp, 0.5, top); roots = pts[ids]; Ls = rng.uniform(*cfg['L'], len(ids))
+        cfg = {'crop': dict(n=800, L=(0.012, 0.022), w=(0.014, 0.007), lift=0.005), 'short': dict(n=1100, L=(0.03, 0.058), w=(0.016, 0.008), lift=0.011),
+               'long': dict(n=700, L=(0.30, 0.42), w=(0.024, 0.011), lift=0.011), 'bun': dict(n=600, L=(0.05, 0.10), w=(0.018, 0.009), lift=0.009),
+               'topknot': dict(n=500, L=(0.04, 0.08), w=(0.018, 0.009), lift=0.008), 'braid': dict(n=600, L=(0.06, 0.1), w=(0.02, 0.009), lift=0.009)}[name]
+        ids = _roots(S, rng, cfg['n'], scalp, 0.5, top)
+        # the nape: the scalp mask stops at the hairline, which left bare skin between the hair and the neck; add short strands over the occipital zone, hanging down
+        nz = np.nonzero((y > 1.452) & (y < 1.545) & (z < 0.012) & (np.abs(x) < 0.105) & (z > -0.11))[0]
+        if name != 'topknot' or True: ids = np.concatenate([ids, nz[rng.choice(len(nz), size=min(len(nz), 200 if name in ('long', 'braid') else 160), replace=False)]])
+        roots = pts[ids]; Ls = rng.uniform(*cfg['L'], len(ids)); nape = (y[ids] < 1.545) & (z[ids] < 0.012); Ls = np.where(nape, np.maximum(Ls, 0.04) if name not in ('long', 'braid') else Ls, Ls)
         if name == 'short': Ls = Ls * (1 + 0.25 * np.clip((y[ids] - 1.60) / 0.05, 0, 1) * (z[ids] > 0.07))          # a longer front lock
         bunC = np.array([0, 1.60, -0.075]); knotC = np.array([0, 1.69, 0.03])
         def flow(P, N, t):
@@ -41,7 +45,7 @@ def style(S, name, seed=5):
         lift = lambda s: cfg['lift'] * min(1.0, s / 0.025) + 0.0008
         Pl, Nl = H.grow(S, roots, flow, Ls, step=0.004 if name != 'long' else 0.012, lift=lift, free_y=1.40 if name in ('long', 'braid') else None)
         cells = rng.integers(0, 8, len(ids)); w0 = rng.uniform(min(cfg['w']), max(cfg['w']), len(ids))
-        out = H.ribbons(Pl, Nl, w0, w0 * 0.45, cells, rng, nseg=3 if name == 'crop' else 4 if name in ('short', 'topknot') else 8 if name == 'long' else 5)
+        out = H.ribbons(Pl, Nl, w0, w0 * 0.45, cells, rng, nseg=2 if name in ('crop', 'short') else 3 if name in ('topknot', 'bun') else 6 if name == 'long' else 4)
         out['chain'] = ['hair1', 'hair2', 'hair3'] if name in ('long', 'braid') else None
         return out
     if name in ('moustache', 'beard_full', 'goatee', 'beard_short'):

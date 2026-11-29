@@ -12,6 +12,7 @@ const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 
 // Which face shapes a look wears: a primary shape and a small second one, picked by role, sex, age and the look's seed.
 export function pickIdentity(L) {
+  if (L.identity) return [[L.identity, 1]]; // forced shape (the identity sheet, tests)
   const f = L.female; const r = ((Math.sin(L.seed * 12.9898) * 43758.5453) % 1 + 1) % 1; const r2 = ((Math.sin(L.seed * 78.233) * 12345.6789) % 1 + 1) % 1;
   const male = ['id_veer', 'id_warrior', 'id_gaunt', 'id_round', 'id_sharp', 'id_youth', 'id_heavy', 'id_hawk']; const fem = ['id_f_soft', 'id_f_strong', 'id_f_round', 'id_f_sharp'];
   let key;
@@ -207,5 +208,10 @@ export function buildHairGeometry(THREE, pack, hairPack, names, L, boneIndex) {
 }
 export function hairMaterial(THREE, hairPack, L, cache) {
   const key = L.hair.color; let m = cache.get(key); if (m) return m;
-  m = new THREE.MeshStandardMaterial({ map: hairPack.tex, color: new THREE.Color(L.hair.color), roughness: 0.62, metalness: 0, alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.55 }); m.color.multiplyScalar(1.3); cache.set(key, m); return m;
+  m = new THREE.MeshStandardMaterial({ map: hairPack.tex, color: new THREE.Color(L.hair.color), roughness: 0.58, metalness: 0, alphaTest: 0.35, alphaToCoverage: true, side: THREE.DoubleSide, envMapIntensity: 0.45 }); m.color.multiplyScalar(1.3);
+  // sheen: a soft highlight band along each strand (v = root to tip) that grows toward grazing angles, as a cheap stand-in for anisotropic hair specular
+  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+    { float rimH = pow( 1.0 - saturate( dot( normalize( vViewPosition ), normal ) ), 3.0 ); float band = exp( -pow( ( vMapUv.y - 0.4 ) / 0.17, 2.0 ) );
+      totalEmissiveRadiance += diffuseColor.rgb * ( 0.03 * rimH + 0.2 * band * ( 0.35 + 0.65 * rimH ) ) * vec3( 1.0, 0.93, 0.84 ); }`); };
+  m.customProgramCacheKey = () => 'hair-sheen'; cache.set(key, m); return m;
 }

@@ -188,3 +188,19 @@ export function heightToNormal(h, S, strengthFor) {
   return out;
 }
 export const NORMAL_STRENGTH = { face: 0.55, skin: 0.55, tunic: 1.1, sash: 1.1, cloth2: 1.4, dhoti: 1.8, leather: 2.6, metal: 1.6, hair: 1.2, misc: 0 };
+
+// Fold normals baked in Blender (tools/blender/characters/garments.py, assets/characters/cloth_normal.webp, a 4 x 4 atlas of tangent-space normals): they replace the
+// procedural folds in the four cloth cells and keep a share of the procedural weave. `base` is the procedural RGBA normal map of S x S, `cloth` the decoded RGBA of CS x CS.
+// Returns an RGBA map of max(S, CS) x max(S, CS).
+export const CLOTH_CELLS = [CELL.tunic, CELL.dhoti, CELL.sash, CELL.cloth2];
+export function composeCloth(base, S, cloth, CS, weave = 0.55) {
+  const N = Math.max(S, CS); const out = new Uint8Array(N * N * 4); const f = N / S;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const o = (y * N + x) * 4; const b = ((Math.floor(y / f)) * S + Math.floor(x / f)) * 4; out[o] = base[b]; out[o + 1] = base[b + 1]; out[o + 2] = base[b + 2]; out[o + 3] = 255; }
+  const k = CS / 4;
+  for (const [cx, cy] of CLOTH_CELLS) for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) {
+    const sx = cx * k + x; const sy = cy * k + y; const c = (sy * CS + sx) * 4; const o = (Math.floor(sy * N / CS) * N + Math.floor(sx * N / CS)) * 4;
+    const dx = (cloth[c] - 128) / 127 + weave * (out[o] - 128) / 127; const dy = (cloth[c + 1] - 128) / 127 + weave * (out[o + 1] - 128) / 127; const dz = Math.max(0.35, (cloth[c + 2] - 128) / 127);
+    const l = Math.hypot(dx, dy, dz) || 1; out[o] = Math.round(128 + 127 * dx / l); out[o + 1] = Math.round(128 + 127 * dy / l); out[o + 2] = Math.round(128 + 127 * dz / l);
+  }
+  return { data: out, size: N };
+}

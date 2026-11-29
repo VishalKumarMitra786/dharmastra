@@ -55,13 +55,13 @@ export const weaponProp = (w) => ({ staff: 'staff', sword: 'sword', bow: 'bow', 
 
 // Which GLB shells and body groups a look shows. Covered skin is dropped so crowds stay cheap.
 export function shellsFor(L) {
-  const shells = ['body']; const drop = new Set(); const groups = new Set(['head', 'hands', 'armup', 'torso', 'torsoTop', 'thigh', 'shin', 'foot']);
+  const shells = ['body', 'hands']; const drop = new Set(); const groups = new Set(['head', 'neck', 'hands', 'armup', 'torso', 'torsoTop', 'thigh', 'shin', 'foot']);
   if (L.tunic) { shells.push('tunic'); groups.delete('torso'); }
     if (L.sash) shells.push('sash');
   if (L.cuirass) { shells.push('cuirass'); groups.delete('torso'); }
-  if (L.dhoti === 'short') { shells.push('dhoti'); groups.delete('thigh'); } else if (L.dhoti === 'long') { shells.push('dhotiLong'); groups.delete('thigh'); groups.delete('shin'); }
-  if (L.shoes) { shells.push('shoes'); groups.delete('foot'); }
-  if (L.dhoti === 'long' && !L.shoes) groups.add('foot');
+  if (L.dhoti === 'short') { shells.push('dhoti'); groups.delete('thigh'); } else if (L.dhoti === 'long') { shells.push('dhotiLong'); groups.delete('thigh'); }
+  if (L.shoes) shells.push('shoes'); // sandals: the bare feet stay
+  if (L.headgear.type === 'turban') shells.push('turban'); else if (L.headgear.type === 'cap') shells.push('cap');
   void drop; return { shells, groups: [...groups] };
 }
 export function lookKey(L) { return [L.skin, L.eye, L.hair.color, L.beard, L.tunic && L.tunicColor, L.tunicPattern, L.border, L.dhotiColor, L.dhotiPattern, L.sashColor, L.leather, L.metal, L.headgear.type, L.headgear.color, L.headgear.color2, L.cuirass].join('|'); }

@@ -308,10 +308,13 @@ export function buildScenery(ctx, w, tile, isOpen) {
   const out = [];
   for (const key of Object.keys(mats)) {
     if (key === 'water') continue;
-    const geom = B.merged(key, Boolean(HULLS[key] && ctx.outlines)); if (!geom) continue;
-    const m = new THREE.Mesh(geom, mats[key]); m.name = key; built.add(m); out.push(m);
-    if (HULLS[key] && ctx.outlines) { const o = new THREE.Mesh(geom, ctx.outlines[key]); o.userData.outline = true; built.add(o); }
-    if (key === 'shade' || key === 'decal' || key === 'puddle') { m.renderOrder = key === 'shade' ? 1 : 2; m.userData.noShadowCast = true; }
+    // Round 8: one mesh per key per 420-unit cell (frustum culling, shadow-caster culling and distance LOD per chunk); ground decals stay whole
+    const chunks = (key === 'shade' || key === 'decal' || key === 'puddle') ? (() => { const g = B.merged(key); return g ? [{ geometry: g, cx: 0, cz: 0, r: 1e9 }] : []; })() : B.mergedChunks(key, Boolean(HULLS[key] && ctx.outlines), 420, ctx.q && ctx.q.shadows !== undefined && ctx.lodQ && ctx.lodQ[key] ? ctx.lodQ[key] : 0);
+    for (const ch of chunks) {
+      const m = new THREE.Mesh(ch.geometry, mats[key]); m.name = key; m.userData.chunk = { x: ch.cx, z: ch.cz, r: ch.r, full: ch.geometry, lod: ch.lod, lod2: ch.lod2 }; built.add(m); out.push(m);
+      if (HULLS[key] && ctx.outlines) { const o = new THREE.Mesh(ch.geometry, ctx.outlines[key]); o.userData.outline = true; o.userData.chunk = m.userData.chunk; built.add(o); }
+      if (key === 'shade' || key === 'decal' || key === 'puddle') { m.renderOrder = key === 'shade' ? 1 : 2; m.userData.noShadowCast = true; }
+    }
   }
   B.dispose();
   return { lamps, boats, meshes: out };

@@ -92,10 +92,10 @@ def hair_atlas(cells=8, cw=128, h=512, seed=21):
     """Strand atlas: `cells` locks side by side. u across a lock, v 0 (top) = root .. 1 = tip. White-grey strands (root a little darker) with alpha; tinted by the hair colour in the game."""
     SS = 3; W = cells * cw; im = Image.new('RGBA', (W * SS, h * SS), (0, 0, 0, 0)); d = ImageDraw.Draw(im); rng = np.random.default_rng(seed)
     for c in range(cells):
-        n = int(rng.integers(9, 15))
+        n = int(rng.integers(17, 27))
         for k in range(n):
             x0 = (c + rng.uniform(0.08, 0.92)) * cw * SS; amp = rng.uniform(1, 6) * SS * 0.4; ph = rng.uniform(0, 6.28); fr = rng.uniform(1.2, 3.0); drift = rng.normal(0, 4) * SS * 0.5
-            wd = rng.uniform(3.2, 5.8) * SS * 0.5; g = int(rng.uniform(150, 255)); pts = []
+            wd = rng.uniform(2.4, 4.2) * SS * 0.5; g = int(rng.uniform(110, 255)); pts = []
             for t in np.linspace(0, 1, 26):
                 x = x0 + amp * np.sin(ph + fr * t * 6.28) + drift * t; x = np.clip(x, c * cw * SS + 2, (c + 1) * cw * SS - 2); pts.append((x, t * h * SS * rng.uniform(0.9, 1.0) if False else t * h * SS))
             for i in range(len(pts) - 1):

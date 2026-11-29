@@ -65,6 +65,11 @@ nor[nor[..., 2] < 0.35] = (0.5, 0.5, 1, 1)
 nor[..., 1] = 1.0 - nor[..., 1]  # the engine's triplanar shader reads green along +v of an unflipped image, so the green axis is mirrored here
 # roughness variation: stone tops smoother, joints rougher; gentle AO darkening goes into the albedo, as the engine's procedural maps do
 rough = np.clip(0.55 + (1 - ao) * 0.9, 0, 1); alb[..., :3] *= (0.55 + 0.45 * ao[..., None]); alb[..., 3] = rough
+# round 8: warm the albedo (ochre and sand, so shade stays warm instead of blue-grey): lift saturation, push red up and blue down, keep the luminance
+lum = (alb[..., 0] * 0.3 + alb[..., 1] * 0.59 + alb[..., 2] * 0.11)[..., None]
+alb[..., :3] = lum + (alb[..., :3] - lum) * 1.2
+alb[..., :3] *= np.array([1.10, 1.02, 0.86], np.float32)
+alb[..., :3] = np.clip(alb[..., :3] * (lum / np.maximum(alb[..., 0:1] * 0.3 + alb[..., 1:2] * 0.59 + alb[..., 2:3] * 0.11, 1e-4)) * 1.06, 0, 1)
 def save(d, name, cs, fmt='JPEG'):
     im = bpy.data.images.new(name, R, R, alpha=False); im.colorspace_settings.name = cs; im.pixels.foreach_set(d.reshape(-1))
     ims = sc.render.image_settings; ims.file_format = fmt; ims.quality = 90; ims.color_mode = 'RGB'; im.save_render(os.path.join(OUT, name), scene=sc)

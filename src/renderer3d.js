@@ -33,7 +33,7 @@ const THEMES = {
   hastinapur: {
     sky: ['#2f4f94', '#5f86c4', '#e8a878', '#f7c27a'], haze: '#f0c9a0', cloudLit: '#fff1dc', cloudShade: '#a8a4c4', cloudRim: '#ffd89a', clouds: 11, skyKey: 'hastinapur',
     fog: 0xd9b38f, fogNear: 420, fogFar: 2300, bg: 0xd9b38f, exposure: 0.9, groundBase: [112, 94, 72], cover: 0.5,
-    hemi: [0x9db8e6, 0x6e5a44, 0.62], moon: [0xffb877, 1.9], sunDir: [0.86, 0.30, 0.20], sunU: 0.463, sunV: 0.4, lamp: 0xffa24a, rain: false, wet: 0.08,
+    hemi: [0xb9c2d6, 0x7a6048, 0.62], moon: [0xffb877, 1.9], sunDir: [0.86, 0.30, 0.20], sunU: 0.463, sunV: 0.4, lamp: 0xffa24a, rain: false, wet: 0.08,
     walls: [0xe9d9b8, 0xdcc79f, 0xf0e2c4, 0xd6bd92], trim: 0xe0b45a, trimStone: 0xe8dcc0, roof: 'dome', roofColor: 0xf6ead0, roofTop: 0xb0805c, dome: 0xffc247, ground: '#8d7c62', groundTint: 0xd8c6a6,
     heights: [120, 175], banner: 0xff7a1a, banner2: 0xe8432e, tree: 0x3f8a4a, leaves: [0x4f8a3e, 0x5f9a46, 0x3f7a3c, 0x6aa04a], blossom: [0xf2a6b8, 0xf8d0c8, 0xe97a9a], balcony: true,
     awnings: [0xc2483a, 0xe39a2a, 0x2a8f86, 0xd8b04a, 0xa8406a], shutters: [0x2f8f7f, 0xc2433a, 0x3a6fb0, 0x6a8f3a], doors: [0x6a3a1c, 0x8a4a24, 0x4a2a14],
@@ -117,7 +117,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   let composer = null;
   const grade = createGrade(THREE); const G = createGeom(THREE); const statics = [];
   const scene = new THREE.Scene();
-  if (/[?&]dev=1/.test(location.search)) window.__gfxScene = scene; // debugging aid for the screenshot rig
+  if (/[?&]dev=1/.test(location.search)) { window.__gfxScene = scene; window.__gfxCam = () => camera; } // debugging aid for the screenshot rig
   // Image-based light: the generated sky is baked once per era into a PMREM environment (no sky shader is drawn per frame; the backdrop is the cheap dome below).
   const envCache = new Map();
   function setEnvironment(key) {
@@ -135,7 +135,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   if (shadowsOn) {
     moon.castShadow = true;
     moon.shadow.mapSize.set(1024, 1024);
-    const sc = moon.shadow.camera; sc.left = -620; sc.right = 620; sc.top = 620; sc.bottom = -620; sc.near = 50; sc.far = 1800;
+    const sc = moon.shadow.camera; sc.left = -520; sc.right = 520; sc.top = 520; sc.bottom = -520; sc.near = 50; sc.far = 1800;
     moon.shadow.bias = -0.0008;
   }
   scene.add(moon); scene.add(moon.target);
@@ -329,6 +329,12 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   // ---- Authored humans: assets/characters/hero.glb through src/gfx/human. Loaded lazily after the first frame. Until it arrives (or if it fails) the
   // articulated-shape people below are drawn, so the game never waits on it. Each person is a Group (game position and heading) holding the skinned model.
   let kit = null; let humanLib = null; let disposed = false;
+  // Time warp for the people (hit-stop freezes, slow motion scales); replaced by the animator's warpDt when the human kit loads.
+  let warpDt = (dt, o) => (o && o.hitstop > 0 ? 0 : dt * ((o && o.timeScale) || 1));
+  const HITSTOP_S = 0.05; // the frame carries a flag, the clips want seconds left; the tremor scales with it
+  const wrapPi = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
+  let frameHs = 0; let lastHeroAng = null; let heroNow = 0; // wall-clock phase for the hit-stop tremor (sim time is frozen then)
+  const lookAt = (ax, ay, ang, tx, ty, max) => { const dx = tx - ax; const dy = ty - ay; const d = Math.hypot(dx, dy); if (d > max || d < 1) return null; return { yaw: wrapPi(Math.atan2(dy, dx) - ang), pitch: 0, amount: 1 - d / max * 0.4 }; };
   const ENEMY_LOOK = {
     raider: ['raider', {}], spearman: ['soldier', { right: 'spear', left: 'none' }], swordsman: ['soldier', { right: 'sword', left: 'none' }], shield: ['soldier', { right: 'sword', left: 'shield' }],
     archer: ['raider', { right: 'bow', left: 'none', tunicColor: '#6a5a3a' }], captain: ['boss', {}], sparrer: ['sparrer', {}],
@@ -492,14 +498,17 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     outer.rotation.x = -Math.PI / 2; outer.position.set(w.width / 2, -1, w.height / 2); built.add(outer);
 
     const ctx = {
-      THREE, G, T, q: qual.profile, mats: worldMats.mats, built, rand, glow, shadowed, kit: worldKit,
+      THREE, G, T, q: qual.profile, lodQ: qual.level === 'high' ? null : { k_stone: 14, stone: 14, k_wood: 14, wood: 14, k_roof: 14, roof: 14, wall: 14 }, mats: worldMats.mats, built, rand, glow, shadowed, kit: worldKit,
       makePerson: (o) => { if (!kit) return new THREE.Group(); if (kit) { const g = wrapHuman(humanLib.makeLook('keeper', Math.floor(rand() * 400) + 20, { female: !!o.female })); statics.push(g); return g; } return makePerson(o); },
     };
     const res = buildScenery(ctx, w, tile, isOpen);
     res.lamps.forEach((l) => lamps.push(l)); res.boats.forEach((b) => boats.push(b));
     // meshes that receive and cast the real shadow
     const BIG = new Set(['wall', 'stone', 'roof', 'trunk', 'k_stone', 'k_roof']); // only the big forms cast into the one shadow map (the shadow pass re-draws every caster); everything receives
-    res.meshes.forEach((m) => { if (qual.profile.shadows && !m.userData.noShadowCast) { m.castShadow = BIG.has(m.name); m.receiveShadow = true; } });
+    res.meshes.forEach((m) => { if (qual.profile.shadows && !m.userData.noShadowCast) { m.castShadow = BIG.has(m.name); m.userData.big = BIG.has(m.name); m.receiveShadow = true; } });
+    // Round 8 distance LOD for the merged static chunks (city.js splits every material into 420-unit cells): detail layers (gold trim, lit glass, cloth,
+    // clay, goods, leaves, timber) switch off beyond LOD_FAR[key] from the camera, and only chunks near the hero cast into the shadow map.
+    lodChunks.length = 0; built.traverse((m) => { if (m.isMesh && m.userData.chunk && (qual.level !== 'high')) lodChunks.push(m); });
     if (qual.profile.shadows) built.traverse((m) => { if (m.isMesh && m.material === worldMats.mats.lit) m.castShadow = false; });
     // lantern light pools on the ground, one additive soft disc per lamp (the real warm light is the lantern that follows the hero)
     const poolGeo = geo('pool', () => { const g2 = new THREE.PlaneGeometry(1, 1); g2.rotateX(-Math.PI / 2); return g2; });
@@ -516,6 +525,16 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     }
   }
   const lampCol = new THREE.Color(); let lampBatch = null;
+  const lodChunks = []; const LOD_FAR = { k_gold: 380, k_lit: 520, k_cloth: 380, k_clay: 340, k_goods: 340, leaf: 450, k_wood: 420, wood: 520, cloth: 600, gold: 600, lit: 700 };
+  const SHADOW_R = 470; const LOD2_D = 250; const LOD1_D = 110; let lodStep = 0;
+  function updateLod(cx, cz, hx, hz) {
+    for (let i = 0; i < lodChunks.length; i++) {
+      const m = lodChunks[i]; const ch = m.userData.chunk; const d = Math.hypot(cx - ch.x, cz - ch.z) - ch.r; const far = LOD_FAR[m.name];
+      if (far !== undefined) m.visible = d < far;
+      if (ch.lod2) { const g = d > LOD2_D ? ch.lod2 : ch.full; if (m.geometry !== g) m.geometry = g; }
+      if (m.userData.big && shadowsOn && !shadowsDropped) m.castShadow = Math.hypot(hx - ch.x, hz - ch.z) - ch.r < SHADOW_R;
+    }
+  }
   function flickerLamps(t, calm) {
     if (!lampBatch) return; const gc = lampBatch.glows.geometry.attributes.color; const warm = new THREE.Color(theme.lamp);
     lamps.forEach((l, i) => {
@@ -723,15 +742,15 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
       put(cx, 46, cz, alongX ? len : 9, 9, alongX ? 9 : len, 0x5a3a1c);
       for (const sgn of [-1, 1]) put(alongX ? cx + sgn * (len / 2 - 4) : cx, 26, alongX ? cz : cz + sgn * (len / 2 - 4), 8, 52, 8, 0x3a2412);
     }), worldMats?.mats.wood);
-    // Tall grass: a darker pad and a scatter of blades (seeded so it never changes).
-    inst(unitBox(), grass.length, (put) => grass.forEach(({ o }) => put(o.x + o.w / 2, 0.8, o.y + o.d / 2, o.w, 1.6, o.d, 0x3a6a30)));
-    // Tall grass: soft crossed leaf cards (alpha-tested leaf clusters in three greens), dense, instead of hard cone blades.
-    let tufts = 0; grass.forEach(({ o }) => { tufts += Math.max(10, Math.round((o.w * o.d) / 200)); });
-    const tuft = geo('tuft', () => { const a = new THREE.PlaneGeometry(1, 1); a.translate(0, 0.5, 0); const b2 = a.clone(); b2.rotateY(Math.PI / 2); return THREE.mergeGeometries([a, b2]); });
-    if (worldMats?.mats.card) inst(tuft, tufts, (put) => grass.forEach(({ o, i }) => {
-      const r = rng(77 + i * 13); const n = Math.max(10, Math.round((o.w * o.d) / 200));
-      for (let k = 0; k < n; k++) { const sz = 14 + r() * 14; put(o.x + 4 + r() * (o.w - 8), 0, o.y + 4 + r() * (o.d - 8), sz, sz * (0.8 + r() * 0.5), sz, [0x6f9a46, 0x84aa52, 0x5c8a3c][k % 3], r() * 3); }
-    }), worldMats.mats.card);
+    // Tall grass (round 8): the spiky alpha cards are gone. A low straw-green pad plus soft rounded clumps (squashed spheres), dense, in warm greens.
+    // The clumps give the cover patch a readable shape (not colour alone); the pad is low so it never hides the fight.
+    inst(unitBox(), grass.length, (put) => grass.forEach(({ o }) => put(o.x + o.w / 2, 0.6, o.y + o.d / 2, o.w, 1.2, o.d, 0x77833f)));
+    let clumps = 0; grass.forEach(({ o }) => { clumps += Math.max(8, Math.round((o.w * o.d) / 420)); });
+    const clump = geo('clump', () => new THREE.IcosahedronGeometry(1, qual.level === 'low' ? 0 : 1));
+    inst(clump, clumps, (put) => grass.forEach(({ o, i }) => {
+      const r = rng(77 + i * 13); const n = Math.max(8, Math.round((o.w * o.d) / 420));
+      for (let k = 0; k < n; k++) { const sz = 9 + r() * 9; put(o.x + 6 + r() * (o.w - 12), sz * 0.25, o.y + 6 + r() * (o.d - 12), sz, sz * (0.55 + r() * 0.3), sz * (0.9 + r() * 0.3), [0x8c9a4a, 0x9aa655, 0x7e8c42, 0xa6a85a][k % 4], r() * 3); }
+    }));
     if (grass.length) { const lastG = obstacleGroup.children[obstacleGroup.children.length - 1]; if (lastG) lastG.castShadow = false; }
     built.add(obstacleGroup);
   }
@@ -786,7 +805,12 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     const H = hero.userData.H; const pst = P ? P.state : 'idle'; const weapon = P ? P.weapon : 'none';
     if (weapon !== heroWeapon) { lastWeapon = weapon; buildHero(); return; } // a different weapon in hand: respawn with that prop (geometry and textures are cached)
     parryT = Math.max(0, parryT - dt);
-    const ctx = { speed: c.speed || 0, time: t, weapon, reduced: calm, moving, crouch: !!(P && P.crouch), draw: P ? P.draw : 0, snap: false };
+    const ctx = { speed: c.speed || 0, time: t + heroNow, weapon, reduced: calm, moving, crouch: !!(P && P.crouch), draw: P ? P.draw : 0, snap: false, hitstop: frameHs };
+    // look at the nearest awake enemy within 6 m; turn lead from the heading change; listen idle when something is aware of us but far away
+    { let bd = 1e9; let ne = null; const E = frame.enemies || []; for (const e of E) { if (e.state === 'down') continue; const d = Math.hypot(e.x - c.x, e.y - c.y); if (d < bd) { bd = d; ne = e; } }
+      if (ne) ctx.look = lookAt(c.x, c.y, c.angle, ne.x, ne.y, 600) || undefined;
+      const ang = c.angle; ctx.turnRate = lastHeroAng !== null && dt > 0 ? Math.max(-12, Math.min(12, wrapPi(ang - lastHeroAng) / dt)) : 0; lastHeroAng = ang;
+      ctx.listen = !!ne && bd > 600 && (c.speed || 0) < 1; }
     let ps = 'idle';
     if (pst === 'attack' || pst === 'shove') {
       ps = pst; const kind = A && A.kind === 'shove' ? 'shove' : A && A.kind === 'heavy' ? 'heavy' : weapon === 'staff' ? 'staff' : 'light';
@@ -796,7 +820,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     else if (pst === 'aim' || pst === 'dodge' || pst === 'hurt' || pst === 'vault' || pst === 'climb' || pst === 'crouch') ps = pst;
     if (['dodge', 'hurt', 'vault', 'climb', 'block', 'parry', 'aim', 'finisher', 'attack', 'shove'].includes(pst)) ctx.stateT = P.stateT;
     ctx.state = ps;
-    if (gdt > 0 || !H.primed) { H.update(gdt > 0 ? gdt : 1 / 60, ctx); H.primed = true; }
+    H.update(H.primed ? gdt : 1 / 60, ctx); H.primed = true;
   }
   const AIM_COL = [0xfff4de, 0xffc247];
   function driveEnemy(en, i, e, gdt, dt, calm, t, frame) {
@@ -829,7 +853,11 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     const am = e.aim; en.aim.visible = !!am;
     if (am) { const len = Math.hypot(am.x1 - am.x0, am.y1 - am.y0); en.aim.position.set((am.x0 + am.x1) / 2, 3, (am.y0 + am.y1) / 2); en.aim.rotation.y = -Math.atan2(am.y1 - am.y0, am.x1 - am.x0); en.aim.scale.set(Math.max(1, len), 1, am.locked ? 7 : 2.5); en.aim.material.color.setHex(AIM_COL[am.locked ? 1 : 0]); en.aim.material.opacity = am.locked ? 0.9 : 0.5; }
     // the person
-    const ctx = { speed, time: t, weapon: H.look.right, reduced: calm, moving: speed > 8, guard: !!e.guard, snap: false };
+    const ctx = { speed, time: t + heroNow + i * 0.013, weapon: H.look.right, reduced: calm, moving: speed > 8, guard: !!e.guard, snap: false, hitstop: en.hurtT > 0.2 ? frameHs : 0 };
+    if (e.target) ctx.look = { yaw: wrapPi(e.target.angle - e.angle), pitch: 0, amount: 0.9 }; // the target bearing is from the enemy to us (sim frame)
+    en.ang = en.ang === undefined ? e.angle : en.ang; ctx.turnRate = dt > 0 ? Math.max(-12, Math.min(12, wrapPi(e.angle - en.ang) / dt)) : 0; en.ang = e.angle;
+    if (en.hurtT > 0 && en.hitDir !== undefined) ctx.hitDir = en.hitDir;
+    ctx.listen = st === 'patrol' && !!e.target;
     let ps = 'idle';
     if (st === 'down') ps = 'down';
     else if (st === 'stagger') ps = 'stagger';
@@ -842,7 +870,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     if (att && (wind || st === 'active' || st === 'recover')) { ctx.attackName = att.id; ctx.chain = att.idx; }
     if (H.look.right === 'bow' && (wind || st === 'active')) { ps = 'aim'; ctx.draw = wind ? (e.windup || 0) : 0.15; } // an archer draws during the wind-up and looses at the active phase
     ctx.state = ps; ctx.stateT = undefined;
-    if (gdt > 0 || !H.primed) { H.update(gdt > 0 ? gdt : 1 / 60, ctx); H.primed = true; }
+    H.update(H.primed ? gdt : 1 / 60, ctx); H.primed = true;
     en.flash = Math.max(0, en.flash - dt / 0.12); flashMat(H, calm ? 0 : en.flash * 0.5);
     // OPEN marker after a parry: a diamond with the word OPEN
     en.open.visible = !!e.open && st !== 'down'; if (en.open.visible) { en.open.position.set(e.x, 96 + (calm ? 0 : Math.sin(t * 6) * 3), e.y); }
@@ -863,7 +891,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
       if (e.type === 'hit-enemy' || e.type === 'enemy-down') {
         let best = null; let bd = 60 * 60;
         for (let k = 0; k < enemies.length; k++) { const en = enemies[k]; const d = (en.x - e.x) ** 2 + (en.y - e.y) ** 2; if (d < bd) { bd = d; best = en; } }
-        if (best) { best.flash = 1; if (kit) { best.hurtT = 0.3; best.kb = 1; } }
+        if (best) { best.flash = 1; if (kit) { best.hurtT = 0.3; best.kb = 1; const fe = frame.enemies && frame.enemies.find((q) => q.id === best.id); best.hitDir = e.dir !== undefined && fe ? ((e.dir + Math.PI - fe.angle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) : 0; } }
       }
     }
   }
@@ -894,8 +922,8 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     } catch (err) { console.warn('world kit unavailable, drawing the code-built city', err); }
   });
   // Load the human kit after the first frame; when it arrives the world is rebuilt once with the authored people.
-  Promise.all([import('./gfx/human/index.js'), import('./gfx/human/looks.js')]).then(async ([m, lk]) => {
-    try { const k = await m.createHumanKit(THREE, { atlas: 512 }); if (disposed) { k.dispose(); return; } humanLib = lk; gripTable = m.GRIPS; kit = k; if (world) loadWorld(world); } catch (err) { console.warn('human kit unavailable, drawing the simple people', err); }
+  Promise.all([import('./gfx/human/index.js'), import('./gfx/human/looks.js'), import('./gfx/human/anim.js')]).then(async ([m, lk, an]) => {
+    try { if (an && an.warpDt) warpDt = an.warpDt; const k = await m.createHumanKit(THREE, { atlas: 512 }); if (disposed) { k.dispose(); return; } humanLib = lk; gripTable = m.GRIPS; kit = k; if (world) loadWorld(world); } catch (err) { console.warn('human kit unavailable, drawing the simple people', err); }
   });
 
   // Settings override: Automatic, Low, Medium or High (the select #set-quality in the Settings screen). Saved in localStorage; applied live where it can be
@@ -906,7 +934,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     if (choice === 'auto') { let store = null; try { store = localStorage; } catch { /* none */ } lvl = readBenchCache(store) || pickQuality({ dpr: lastSize.dpr, cores: navigator.hardwareConcurrency || 4, fine, memory: navigator.deviceMemory || 4, search: '', saved: null }).level; }
     qual.level = lvl; qual.locked = choice !== 'auto'; qual.profile = PROFILES[lvl]; qual.budget = TIER_BUDGET[lvl]; gov.reset(); govScale = 1; shadowsDropped = false;
     shadowsOn = qual.profile.shadows; gl.shadowMap.enabled = shadowsOn; if (!gl.shadowMap.type) gl.shadowMap.type = THREE.PCFShadowMap; moon.castShadow = shadowsOn;
-    if (shadowsOn && !moon.shadow.map) { moon.shadow.mapSize.set(qual.profile.shadowMap, qual.profile.shadowMap); const sc = moon.shadow.camera; sc.left = -620; sc.right = 620; sc.top = 620; sc.bottom = -620; sc.near = 50; sc.far = 1800; moon.shadow.bias = -0.0008; }
+    if (shadowsOn && !moon.shadow.map) { moon.shadow.mapSize.set(qual.profile.shadowMap, qual.profile.shadowMap); const sc = moon.shadow.camera; sc.left = -520; sc.right = 520; sc.top = 520; sc.bottom = -520; sc.near = 50; sc.far = 1800; moon.shadow.bias = -0.0008; }
     if (lastSize.w) { gl.setPixelRatio(renderRatio(lvl, lastSize.w, lastSize.h, lastSize.dpr, 1)); gl.setSize(lastSize.w, lastSize.h, false); }
     if (world) loadWorld(world);
     return lvl;
@@ -953,7 +981,8 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
       lastNow = now;
       const calm = frame.reducedMotion;
       const t = frame.time;
-      const frozen = !!frame.hitstop; const gdt = frozen ? 0 : dt * (frame.timeScale || 1); // hit-stop freezes the people; slow motion slows them
+      const frozen = !!frame.hitstop; const hsS = frozen ? HITSTOP_S : 0; const gdt = warpDt(dt, { hitstop: hsS, timeScale: frame.timeScale || 1 }); // hit-stop freezes the people (H.update runs with dt 0 so the tremor shows); slow motion slows them
+      heroNow = frozen ? (performance.now() % 50) / 1000 : 0; frameHs = hsS;
 
       // Guards: soldiers on patrol. The walk cycle follows how far they moved since the last frame.
       const gcfg = theme.guard;
@@ -1092,7 +1121,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
         } else animate(n.g, calm || n.idle ? 0 : n.speed * dt, calm || n.idle ? 0 : 0.6, t);
       });
 
-      for (const sg of statics) { const H = sg.userData.H; if (!H) continue; const dd = Math.hypot(sg.position.x - c.x, sg.position.z - c.y); if (dd < 700 && (gdt > 0 || !H.primed)) { H.setLod(dd > 400 ? 2 : 1); H.update(gdt || 1 / 60, { state: 'talk', speed: 0, time: t, reduced: calm }); H.primed = true; } }
+      for (const sg of statics) { const H = sg.userData.H; if (!H) continue; const dd = Math.hypot(sg.position.x - c.x, sg.position.z - c.y); sg.visible = qual.level === 'high' || dd < (qual.level === 'low' ? 450 : 620); if (dd < 700 && (gdt > 0 || !H.primed)) { H.setLod(dd > 400 ? 2 : 1); H.update(gdt || 1 / 60, { state: 'talk', speed: 0, time: t, reduced: calm }); H.primed = true; } }
       frame.checkpoints.forEach((p, i) => {
         const cp = cps[i];
         if (cp.state !== p.state) applyState(cp, p.state, p);
@@ -1149,11 +1178,12 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
         const sd = theme.sunDir; const l3 = Math.hypot(...sd); const dx = sd[0] / l3; const dy = sd[1] / l3; const dz = sd[2] / l3;
         let rx = dz; let rz = -dx; const rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl; // light-space right (horizontal)
         const ux = -dy * rz; const uy = dz * rx - dx * rz; const uz = dy * rx; const ul = Math.hypot(ux, uy, uz) || 1; // light-space up
-        const texel = 1240 / (moon.shadow.mapSize.x || 1024); const pr = c.x * rx + c.y * rz; const pu = (c.x * ux + 0 * uy + c.y * uz) / ul;
+        const texel = 1040 / (moon.shadow.mapSize.x || 1024); const pr = c.x * rx + c.y * rz; const pu = (c.x * ux + 0 * uy + c.y * uz) / ul;
         const sr = Math.round(pr / texel) * texel - pr; const su = Math.round(pu / texel) * texel - pu;
         const tx = c.x + rx * sr + (ux / ul) * su; const tz = c.y + rz * sr + (uz / ul) * su;
         moon.position.set(tx + dx * 900, dy * 900 + (uy / ul) * su, tz + dz * 900); moon.target.position.set(tx, (uy / ul) * su, tz);
       }
+      updateLod(camera.position.x, camera.position.z, c.x, c.y);
       if (composer) composer.render(); else gl.render(scene, camera);
       if (now - infoAt > 0.4) { infoAt = now; const i = gl.info; window.__gfxInfo = { tier: qual.level, locked: qual.locked, bench: qual.bench, scale: +govScale.toFixed(2), ratio: +gl.getPixelRatio().toFixed(2), calls: i.render.calls, tris: i.render.triangles, programs: i.programs?.length, textures: i.memory.textures, kit: !!worldKit, shadowsDropped }; }
     },

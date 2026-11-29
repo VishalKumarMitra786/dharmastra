@@ -75,10 +75,10 @@ export function buildHeadgear(h, spec) {
   }
   if (hg === 'turban') {
     B.cell = CELL.cloth2; const top = E.cy + E.ry * 1.18;
-    B.grid(18, 7, (i, j) => { const ph = (i / 18) * TAU; const t = j / 7; const th = t * hairline(ph, 1.18, 1.2, 1.75); const wrap = 0.028 * Math.sin(th * 7 + ph * 1.6) + 0.012 * Math.sin(th * 15 - ph * 2); const s = 1.16 + wrap - sm((t - 0.85) / 0.15) * 0.1; const p = P(E, th, ph, s); p[1] += 0.045 * (1 - t) ** 2 * (0.4 + 0.3 * Math.cos(ph)); return [p[0], p[1], p[2], i / 18, t, H()]; }, true);
-    B.grid(8, 4, (i, j) => { const ph = (i / 8) * TAU; const th = (j / 4) * Math.PI; return [Math.sin(th) * Math.sin(ph) * 0.07, top - 0.01 + Math.cos(th) * 0.04, E.cz + 0.005 + Math.sin(th) * Math.cos(ph) * 0.07, i / 8, j / 4, H()]; }, true); // the knot on top
+    if (spec.wrap !== false) B.grid(18, 7, (i, j) => { const ph = (i / 18) * TAU; const t = j / 7; const th = t * hairline(ph, 1.18, 1.2, 1.75); const wrap = 0.028 * Math.sin(th * 7 + ph * 1.6) + 0.012 * Math.sin(th * 15 - ph * 2); const s = 1.16 + wrap - sm((t - 0.85) / 0.15) * 0.1; const p = P(E, th, ph, s); p[1] += 0.045 * (1 - t) ** 2 * (0.4 + 0.3 * Math.cos(ph)); return [p[0], p[1], p[2], i / 18, t, H()]; }, true);
+    if (spec.wrap !== false) B.grid(8, 4, (i, j) => { const ph = (i / 8) * TAU; const th = (j / 4) * Math.PI; return [Math.sin(th) * Math.sin(ph) * 0.07, top - 0.01 + Math.cos(th) * 0.04, E.cz + 0.005 + Math.sin(th) * Math.cos(ph) * 0.07, i / 8, j / 4, H()]; }, true); // the knot on top
     if (spec.turbanTail !== false) { extra.push({ names: EXTRA_BONES.tail, parent: 'head', at: [0, E.cy + E.ry * 0.1, E.cz - E.rz * 1.1], step: -0.13 }); strip(B, { y0: E.cy + E.ry * 0.25, z0: E.cz - E.rz * 1.12, width: 0.11, length: 0.42, rows: 6, cols: 3, dz: -0.05, bow: 0.02, taper: 0.8, chain: (t) => chainWeights(['head', ...EXTRA_BONES.tail], t), uvCell: CELL.cloth2 }); }
-  } else if (hg === 'cap') {
+  } else if (hg === 'cap' && spec.wrap !== false) {
     B.cell = CELL.cloth2; B.grid(16, 4, (i, j) => { const ph = (i / 16) * TAU; const t = j / 4; const th = t * hairline(ph, 0.93, 1.0, 1.15); const p = P(E, th, ph, 1.07 + 0.01 * Math.sin(ph * 9) - sm((t - 0.9) / 0.1) * 0.02); p[1] += 0.01 * (1 - t); return [p[0], p[1], p[2], i / 16, t, H()]; }, true);
   } else if (hg === 'helmet') {
     B.cell = CELL.metal; const lon = 16; const lat = 7;
