@@ -1,7 +1,7 @@
 // The human pipeline: loads hero.glb once, then spawns any number of people from looks. A person is one skinned mesh (one draw call) built from the
 // shells and body groups its look selects, plus run-time hair/headgear vertices, painted by its own albedo atlas and lit with the shared normal and
 // roughness/metal maps. Cloth tails and long hair ride on short spring bone chains for secondary motion.
-import { BONES, REST, pose, makePose, blendPose, copyPose, STRIDE_WALK, STRIDE_RUN } from './anim.js';
+import { BONES, REST, pose, makePose, blendPose, copyPose, STRIDE_WALK, STRIDE_RUN, strideFor, gaitFor, hash01 } from './anim.js';
 import { shellsFor, geometryKey, lookKey } from './looks.js';
 import { paintAtlas, paintFace, buildHeightRough, heightToNormal, NORMAL_STRENGTH, composeCloth } from './paint.js';
 import { buildHeadgear, buildSashTail, EXTRA_BONES } from './headgear.js';
@@ -10,7 +10,24 @@ import { rng } from './looks.js';
 import { applyGrip } from './grips.js';
 import { loadHighPack, createHeadMaterials, buildHeadGeometry, createFace, pickIdentity, loadHairPack, buildHairGeometry, hairMaterial, hairNames } from './highpack.js';
 
-export const UNITS_PER_M = 38.4; // game units per metre: the hero is about 65 units tall
+export const UNITS_PER_M = 38.4;
+
+// Hem bones: four single bones at the pelvis (front, back, left, right) that carry the lower part of the kurta and dhoti, driven by springs in H.update so the
+// hem lags, flares and settles. Each skirt vertex gives up to HEM_MAX of its weight to the bone on its side, more toward the hem; the three strongest of its
+// own bones are kept, so the stride still moves the cloth.
+export const HEM_BONES = ['hem_F', 'hem_B', 'hem_L', 'hem_R']; const HEM_MAX = 0.5;
+function hemWeights(jnt, wgt, pos, shellsInfo, picked, names, at) {
+  const bi = HEM_BONES.map((n) => names.indexOf(n)); if (bi.some((i) => i < 0)) return; const done = new Set();
+  for (const sn of ['tunic', 'dhoti', 'dhotiLong']) { if (!picked.includes(sn) || !shellsInfo[sn]) continue; const [v0, vc] = shellsInfo[sn].vertices;
+    for (let i = v0; i < v0 + vc; i++) { if (done.has(i)) continue; done.add(i); const y = pos[i * 3 + 1]; let h = Math.max(0, Math.min(1, (at[1] + 0.03 - y) / 0.42)); h = h * h * (3 - 2 * h) * HEM_MAX; if (h < 0.02) continue;
+      const dx = pos[i * 3] - at[0]; const dz = pos[i * 3 + 2] - at[2]; const k = Math.abs(dz) > Math.abs(dx) ? (dz > 0 ? 0 : 1) : (dx > 0 ? 2 : 3);
+      const o = i * 4; const order = [0, 1, 2, 3].sort((a, b) => wgt[o + b] - wgt[o + a]); let sum = 0; for (let q = 0; q < 3; q++) sum += wgt[o + order[q]]; if (sum < 1e-4) continue;
+      for (let q = 0; q < 3; q++) wgt[o + order[q]] *= (1 - h) / sum; jnt[o + order[3]] = bi[k]; wgt[o + order[3]] = h; } }
+}
+// Overlapping action: a joint that trails the motion of its parent and overshoots a little when the parent stops (follow-through). Underdamped spring (about 0.3).
+function makeOverlap() { const j = () => ({ a: 0, v: 0 }); return { headY: j(), headX: j(), chestY: j(), foreL: j(), foreR: j(), handR: j() }; }
+function overlapStep(j, drive, dt, k = 150, d = 8, lim = 0.25) { const h = Math.min(dt, 0.02); let n = Math.ceil(dt / h) || 1; const hh = dt / n; for (let i = 0; i < n; i++) { j.v += ((drive - j.a) * k - j.v * d) * hh; j.a += j.v * hh; } if (j.a > lim) { j.a = lim; j.v = 0; } else if (j.a < -lim) { j.a = -lim; j.v = 0; } return j.a; }
+ // game units per metre: the hero is about 65 units tall
 const CT = { 5120: Int8Array, 5121: Uint8Array, 5122: Int16Array, 5123: Uint16Array, 5126: Float32Array }; const NC = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
 const DIV = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 };
 
@@ -93,7 +110,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     const hg = buildHeadgear(head, { hair: hp ? 'none' : L.hair.style, headgear: L.headgear.type, carry: L.carry, wrap: !ex.shells[L.headgear.type] });
     if (hp && hairNames(L).some((n) => /long|braid/.test(n))) hg.extra.push({ names: EXTRA_BONES.hair, parent: 'head', at: [0, hg.E.cy - hg.E.ry * 0.5, hg.E.cz - hg.E.rz * 0.8], step: -0.11 });
     const parts = [hg]; if (L.sash && L.role !== 'hero' && L.sash === 'tail') parts.push(buildSashTail(W('hips')[1] + 0.02));
-    const extra = parts.flatMap((p) => p.extra); const boneNamesAll = [...names, ...extraBoneNames(extra)];
+    const extra = parts.flatMap((p) => p.extra); const hemAt = [0, W('hips')[1] - 0.02, W('hips')[2]]; for (const nm of HEM_BONES) extra.push({ names: [nm], parent: 'hips', at: hemAt, step: 0, kind: 'hem' }); const boneNamesAll = [...names, ...extraBoneNames(extra)];
     const extraV = parts.reduce((a, p) => a + p.pos.length / 3, 0); const total = nv + extraV;
     const pos = new Float32Array(total * 3); const nor = new Float32Array(total * 3); const uv = new Float32Array(total * 2); const paint = new Float32Array(total * 2); const jnt = new Uint16Array(total * 4); const wgt = new Float32Array(total * 4);
     pos.set(base.pos);
@@ -103,7 +120,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
         const ax = Math.abs(pos[i * 3]); const w = ax < 0.2 ? 1 : ax > 0.34 ? 0 : 1 - (ax - 0.2) / 0.14; pos[i * 3] *= 1 + k * w; }
     }
     if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.05 && y < 1.34 && Math.abs(pos[i * 3]) < 0.19 && pos[i * 3 + 2] > 0.14) pos[i * 3 + 2] = 0.14 + (pos[i * 3 + 2] - 0.14) * 0.25; } }
-    nor.set(base.nor); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.02 && y < 1.37 && Math.abs(pos[i * 3]) < 0.21 && pos[i * 3 + 2] > 0.1) { const m = 0.8; const nx = nor[i * 3] * (1 - m); const ny = nor[i * 3 + 1] * (1 - m); const nz = nor[i * 3 + 2] * (1 - m) + m; const l = Math.hypot(nx, ny, nz); nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l; } } } uv.set(base.uv); paint.set(base.paint); jnt.set(base.jnt); wgt.set(base.wgt);
+    nor.set(base.nor); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.02 && y < 1.37 && Math.abs(pos[i * 3]) < 0.21 && pos[i * 3 + 2] > 0.1) { const m = 0.8; const nx = nor[i * 3] * (1 - m); const ny = nor[i * 3 + 1] * (1 - m); const nz = nor[i * 3 + 2] * (1 - m) + m; const l = Math.hypot(nx, ny, nz); nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l; } } } uv.set(base.uv); paint.set(base.paint); jnt.set(base.jnt); wgt.set(base.wgt); hemWeights(jnt, wgt, pos, ex.shells, sel.shells, boneNamesAll, hemAt);
     let vo = nv; const idx = []; for (const [f, c] of ranges) for (let i = 0; i < c; i++) idx.push(base.idx[f + i]);
     for (const p of parts) {
       const n = p.pos.length / 3; pos.set(p.pos, vo * 3); nor.set(p.nor, vo * 3); uv.set(p.uv, vo * 2);
@@ -128,7 +145,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
       const par = bones[names.indexOf(e.parent)]; const parW = W(e.parent); let prev = par; let prevW = parW;
       const chain = [];
       e.names.forEach((nm, k) => { const wp = k === 0 ? e.at : [e.at[0], e.at[1] + e.step * k, e.at[2]]; const b = new THREE.Bone(); b.name = nm; b.position.set(wp[0] - prevW[0], wp[1] - prevW[1], wp[2] - prevW[2]); prev.add(b); all.push(b); inv.push(new THREE.Matrix4().makeTranslation(-wp[0], -wp[1], -wp[2])); prev = b; prevW = wp; chain.push({ bone: b, a: [0, 0], v: [0, 0] }); });
-      chains.push(chain);
+      chain.kind = e.kind; chain.name = e.names[0]; chains.push(chain);
     }
     const skel = new THREE.Skeleton(all, inv); const mesh = new THREE.SkinnedMesh(G.geo, A.mat); mesh.add(root.children[0]); mesh.bind(skel, new THREE.Matrix4()); mesh.frustumCulled = true; mesh.name = 'human-mesh'; root.add(mesh);
     const bmap = {}; for (const n of BONES) bmap[n] = bones[names.indexOf(n)];
@@ -144,7 +161,9 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     // ---- state ----
     let face = null; let headMeshes = [];
     const H = { look: L, root, mesh, bones: bmap, attached, cycle: ((L.seed * 0.37) % 1), lod, tris: G.tris, atlas: A, weaponShown: null, blink: 0, blinkAt: 2 + (L.seed % 5), blinkT: -1, t: 0 };
-    const cur = makePose(); const tgt = makePose(); const rngS = rng(L.seed * 3 + 1); const seed = rngS() * 6; let lastState = ''; let stateT = 0; let lastSpeed = 0; const fall = { yaw: 0 };
+    const cur = makePose(); const tgt = makePose(); const rngS = rng(L.seed * 3 + 1); const seed = hash01(L.seed * 7 + 3) * 6; void rngS; let lastState = ''; let stateT = 0; let lastSpeed = 0; const fall = { yaw: 0 };
+    const gait = gaitFor(L); const crowd = L.role === 'townsperson' || L.role === 'keeper' || L.role === 'elder'; const gesture = { name: '', n: -1, t0: 0 }; let turnLP = 0; const ov = makeOverlap(); const wag = { x: { a: 0, v: 0 }, z: { a: 0, v: 0 } }; const prevRot = { sy: 0, ux: 0, hy: 0, sx: 0 };
+    H.gait = gait; H.gesture = gesture;
     const wantMouth = L.role === 'hero' || L.role === 'boss';
     H.priority = wantMouth ? 1 : 0; H.headOn = false;
     const slotFree = () => H.priority > 0 || active < cap;
@@ -167,15 +186,38 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     H.setScale = () => { root.scale.set(UNITS_PER_M * L.height * L.build, UNITS_PER_M * L.height, UNITS_PER_M * L.height * L.build); }; H.setScale();
     // ctx: state, stateT?, speed (game units / s), dt, time, weapon, crouch, atk, windup, draw, reduced
     H.update = (dt, c) => {
-      const st = c.state || 'idle'; if (st !== lastState) { stateT = 0; lastState = st; } else stateT += dt; if (c.stateT !== undefined) stateT = c.stateT;
-      const v = (c.speed || 0) / UNITS_PER_M / L.height; const sp = v < 0.15 ? 0 : v < 1.4 ? (v / 1.4) * 0.5 : Math.min(1, 0.5 + ((v - 1.4) / 2.6) * 0.5);
-      const rr = Math.max(0, Math.min(1, (v - 1.8) / 2.2)); const stride = STRIDE_WALK + (STRIDE_RUN - STRIDE_WALK) * rr;
+      let st = c.state || 'idle'; if (st !== lastState) { stateT = 0; lastState = st; } else stateT += dt; if (c.stateT !== undefined) stateT = c.stateT;
+      let st2 = st; let tState = stateT; const still = (c.speed || 0) < 1 && !c.moving;
+      if (crowd && still && (st === 'talk' || st === 'idle') && !c.reduced) { // a citizen standing about: a different small gesture every few seconds
+        const tm = (c.time || 0) + seed * 3.7; const per = gait.gestPer; const n = Math.floor(tm / per); if (n !== gesture.n) { gesture.n = n; gesture.t0 = n * per; const r = hash01(L.seed * 131 + n * 17 + 5); const talking = st === 'talk';
+          gesture.name = talking ? (r < 0.5 ? 'talk' : r < 0.7 ? 'listen' : r < 0.82 ? 'nod' : r < 0.9 ? 'namaste' : 'crowd') : (r < 0.3 ? 'idle' : r < 0.45 ? 'listen' : r < 0.6 ? 'nod' : r < 0.66 ? 'namaste' : r < 0.83 ? 'crowd' : 'talk'); gesture.variant = ((r * 977) % 1); }
+        st2 = gesture.name === 'listen' ? 'idle' : gesture.name || st; if (gesture.name === 'listen') c = { ...c, listen: true }; if (st2 === 'nod' || st2 === 'namaste') tState = Math.max(0, tm - gesture.t0 - 0.4); if (st2 === 'talk' || st2 === 'crowd') c = { ...c, variant: gesture.variant };
+      } else gesture.n = -1;
+      st = st2;
+      // the model is scaled by height * build along the walking direction, so the cycle must be too
+      const v = (c.speed || 0) / UNITS_PER_M / (L.height * L.build); const sp = v < 0.15 ? 0 : v < 1.4 ? (v / 1.4) * 0.5 : Math.min(1, 0.5 + ((v - 1.4) / 2.6) * 0.5);
+      const rr = Math.max(0, Math.min(1, (v - 1.8) / 2.2)); const stride = strideFor(v) * gait.stride; void rr; void STRIDE_RUN;
       if (!c.reduced || c.moving) H.cycle += (v * dt) / stride; // the cycle advances by distance: steps match the ground speed
       const accel = (c.speed - lastSpeed) / Math.max(dt, 1e-3) / UNITS_PER_M; lastSpeed = c.speed || 0;
-      pose(tgt, { state: st, t: stateT, cycle: H.cycle, speed: sp, time: (c.time || 0) + seed, weapon: c.weapon || L.right, crouch: c.crouch ? 1 : 0, atk: c.atk, windup: c.windup, draw: c.draw, carry: L.carry === 'none' && L.left === 'lamp' ? 'lamp' : L.carry, stoop: L.stoop, legs, seed, hitDir: c.hitDir, look: c.look, hitstop: c.hitstop, turnRate: c.turnRate, listen: c.listen, dodgeDur: c.dodgeDur, chain: c.atk && c.atk.chain });
-      const k = dt > 0.2 || c.snap ? 1 : 1 - Math.exp(-(st === 'attack' || st === 'hurt' || st === 'dodge' || st === 'shove' || st === 'parry' || st === 'strike' ? 30 : st === 'down' ? 18 : 14) * dt);
+      turnLP += ((c.turnRate || 0) - turnLP) * (1 - Math.exp(-8 * Math.min(dt, 0.1)));
+      const heldSides = { L: !!(L.left && L.left !== 'none') || L.carry === 'pot' || L.carry === 'bundle' || L.right === 'bow', R: (L.right && L.right !== 'none' && L.right !== 'bow') || L.carry === 'pot' || L.carry === 'bundle' };
+      pose(tgt, { state: st, t: tState, gait, held: heldSides, variant: c.variant, turnRate: c.reduced ? 0 : turnLP, cycle: H.cycle, speed: sp, time: (c.time || 0) + seed, weapon: c.weapon || L.right, crouch: c.crouch ? 1 : 0, atk: c.atk, windup: c.windup, draw: c.draw, carry: L.carry === 'none' && L.left === 'lamp' ? 'lamp' : L.carry, stoop: L.stoop, legs, seed, hitDir: c.hitDir, look: c.look, hitstop: c.hitstop,  listen: c.listen, dodgeDur: c.dodgeDur, chain: c.atk && c.atk.chain });
+      const k = dt > 0.2 || c.snap ? 1 : 1 - Math.exp(-(tgt.loco ? 70 : st === 'attack' || st === 'hurt' || st === 'dodge' || st === 'shove' || st === 'parry' || st === 'strike' ? 30 : st === 'down' ? 18 : 14) * dt);
       blendPose(cur, tgt, k);
+      const adds = { hy: 0, hx: 0, cy: 0, fr: 0 };
+      if (!c.reduced && dt > 0 && dt < 0.2 && lod < 2) { // follow-through: head, chest and the hand trail the body's turns and settle with a small overshoot
+        const R = cur.rot; const sy = R.spine[1] + R.chest[1] + R.hips_root[1]; const sx = R.spine[0] + R.hips_root[0]; const ux = R.upperarm_R[0] + R.forearm_R[0]; const inv = 1 / dt;
+        const wy = Math.max(-12, Math.min(12, (sy - prevRot.sy) * inv)); const wx = Math.max(-12, Math.min(12, (sx - prevRot.sx) * inv)); const wu = Math.max(-25, Math.min(25, (ux - prevRot.ux) * inv));
+        prevRot.sy = sy; prevRot.sx = sx; prevRot.ux = ux;
+        const fast = st === 'attack' || st === 'strike' || st === 'windup' || st === 'recover' || st === 'hurt' || st === 'shove' || st === 'dodge' ? 1.5 : 1;
+        adds.hy = overlapStep(ov.headY, -wy * 0.035 * fast, dt); adds.hx = overlapStep(ov.headX, -wx * 0.03 * fast, dt, 150, 9, 0.2); adds.cy = overlapStep(ov.chestY, -wy * 0.018 * fast, dt, 130, 8, 0.15);
+        if (!(heldSides.R)) adds.fr = overlapStep(ov.foreR, -wu * 0.012, dt, 120, 7, 0.3);
+        // weapon inertia: the blade lags the hand and whips back when the hand stops
+        const lagX = overlapStep(wag.x, -wu * 0.022 * fast, dt, 90, 6, 0.4); const lagZ = overlapStep(wag.z, wy * 0.03 * fast, dt, 90, 6, 0.4);
+        for (const nm of ['staff', 'sword', 'club', 'spear', 'stick']) { const m = attached[nm]; if (!m) continue; const g0 = GRIPS[nm]; m.rotation.set(g0.rot[0] + lagX, g0.rot[1], g0.rot[2] + lagZ); }
+      }
       for (const n of BONES) { const r = cur.rot[n]; bmap[n].rotation.set(r[0], r[1], r[2]); }
+      bmap.head.rotation.y += adds.hy; bmap.head.rotation.x += adds.hx; bmap.chest.rotation.y += adds.cy; bmap.forearm_R.rotation.x += adds.fr;
       { const gripOf = (n) => (n === 'bow' || n === 'shield' ? n : n); const rh = L.right && L.right !== 'none' ? gripOf(c.weapon && c.weapon !== 'none' ? c.weapon : L.right) : 'relaxed'; applyGrip(bmap, 'R', L.right === 'bow' ? 'relaxed' : (st === 'aim' ? 'arrow' : rh), 0.85); const lh = L.left === 'lamp' ? 'lamp' : L.left === 'shield' ? 'shield' : (L.right === 'bow' || L.left === 'bow') ? 'bow' : (L.carry === 'pot' ? 'pot' : 'relaxed'); applyGrip(bmap, 'L', lh, 0.85); if (c.grip) applyGrip(bmap, c.gripSide || 'R', c.grip, 1); }
       bmap.hips_root.position.set(hips0.x + cur.sway, hips0.y + cur.lift, hips0.z + cur.fwd);
       // blink (the player's face is repainted; the crowd keeps open eyes)
@@ -184,9 +226,15 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
       // props that depend on the pose
       if (attached.arrow) attached.arrow.visible = st === 'aim';
       // secondary motion: hair, braid and cloth tails as damped springs driven by speed and acceleration
-      if (lod < 2) for (const ch of chains) { const kk = Math.min(dt, 0.05); ch.forEach((j, n) => {
+      if (lod < 1 && !c.reduced) { // kurta and dhoti hem: springs driven by speed, acceleration, the legs' swing, turning and a faint breeze
+        const kk = Math.min(dt, 0.05); const tl = cur.rot.thigh_L[0]; const tr = cur.rot.thigh_R[0]; const fwdLeg = Math.max(0, -Math.min(tl, tr)); const backLeg = Math.max(0, Math.max(tl, tr)); const spd = Math.min(1, v / 3);
+        const acc = Math.max(-8, Math.min(8, accel)); const brz = 0.025 * Math.sin((c.time || 0) * 1.3 + seed) + 0.015 * Math.sin((c.time || 0) * 2.9 + seed * 2);
+        const tgt4 = { hem_F: [0.1 * spd + 0.012 * acc - 0.3 * fwdLeg + brz, 0], hem_B: [0.12 * spd + 0.012 * acc + 0.3 * backLeg + brz, 0], hem_L: [0, -turnLP * 0.02 + 0.5 * cur.sway - 0.4 * fwdLeg * 0 + brz * 0.5], hem_R: [0, -turnLP * 0.02 + 0.5 * cur.sway + brz * 0.5] };
+        for (const ch of chains) { if (ch.kind !== 'hem') continue; const j = ch[0]; const T = tgt4[ch.name]; for (let a = 0; a < 2; a++) { j.v[a] += ((T[a] - j.a[a]) * 70 - j.v[a] * 6.5) * kk; j.a[a] += j.v[a] * kk; j.a[a] = Math.max(-0.35, Math.min(0.35, j.a[a])); } j.bone.rotation.set(j.a[0], 0, j.a[1]); }
+      }
+      if (lod < 2) for (const ch of chains) { if (ch.kind === 'hem') continue; const kk = Math.min(dt, 0.05); ch.forEach((j, n) => {
         const lean = c.reduced ? 0 : 0.28 * sp * (n + 1) / ch.length + 0.012 * Math.max(-10, Math.min(10, accel)) * (n + 1) + (st === 'down' ? 0 : 0);
-        const side = c.reduced ? 0 : 0.2 * Math.sin((c.time || 0) * 3 + n * 0.9 + seed) * sp * 0.6 + (c.turn || 0) * 0.12 * (n + 1);
+        const side = c.reduced ? 0 : 0.2 * Math.sin((c.time || 0) * 3 + n * 0.9 + seed) * sp * 0.6 + turnLP * 0.05 * (n + 1);
         const K = 90; const D = 9; j.v[0] += ((lean - j.a[0]) * K - j.v[0] * D) * kk; j.a[0] += j.v[0] * kk; j.v[1] += ((side - j.a[1]) * K - j.v[1] * D) * kk; j.a[1] += j.v[1] * kk;
         j.bone.rotation.set(Math.max(-0.7, Math.min(1.1, j.a[0])), 0, Math.max(-0.6, Math.min(0.6, j.a[1]))); }); }
       if (lod >= 2) { for (const n of ['lamp', 'flame']) if (attached[n]) attached[n].visible = false; }

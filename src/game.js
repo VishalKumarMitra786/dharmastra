@@ -1,5 +1,7 @@
 // Game: ties sim, mission runner, renderer, input, HUD and screens together and owns the run state.
-import { createSim, step, setTimerMode, setReduceMotion } from './sim.js';
+import { createSim, step, setTimerMode, setReduceMotion, flushCitizenEvents } from './sim.js';
+import { menuFor, act, command, nearestCitizen, setTalk, COMMANDS } from './citizens.js';
+import { createCitizenUi } from './citizen-ui.js';
 import { createRunner } from './mission.js';
 import { makeFrame } from './renderer.js';
 import { createLoop } from './loop.js';
@@ -19,7 +21,17 @@ const CAPTION_GAP = { swing: 1, shove: 1, windup: 0.4, 'enemy-swing': 99, 'enemy
 const CHATTER = new Set(['win', 'fail', 'cliffhanger', 'rank-s']); // lines shown on the end screens, not as live captions
 const SHAKE = { hurt: 0.6, finisher: 0.5, phase: 0.8, parry: 0.3, 'shield-break': 0.3, 'captain-down': 0.8 }; // screenshake per event; none at all under reduced motion
 
-export function createGame({ mission, world, renderer: initialRenderer, input, hud, screens, audio, settings, onSettings, dev = false }) {
+// Short sound-style captions for the citizen and band events (shown with hud.cue, the polite caption line). Dialogue itself is a caption with the speaker's name.
+const LEAVE = { hurt: 'too hurt to go on', dharma: 'cannot follow a dim lamp', trust: 'lost trust', sent: 'sent home' };
+const CIT_CUE = {
+  'ally-join': (e) => `[${e.name} joins you]`, 'ally-leave': (e) => `[${e.name} leaves: ${LEAVE[e.reason] || 'goes home'}]`, 'ally-down': (e) => (e.crew ? '[A companion is knocked down]' : '[A bystander is knocked down]'),
+  'ally-fetch': (e) => `[Companion fetches ${e.kind}]`, 'ally-drop': (e) => `[Companion sets down ${e.kind}]`, 'ally-distract': () => '[Companion draws the guard\'s gaze]', 'ally-spotted': () => '[Spotted! The helper runs]',
+  'crew-command': (e) => `[Band: ${e.verb}]`, 'crew-idle': () => '[Band: nothing to do]', 'crew-clear': () => '[Band: target down]', 'citizen-refuse': () => '[Turns away]', 'citizen-greet': () => '[Namaste]',
+  'citizen-take': (e) => (e.theft ? '[Taken without leave]' : '[Given freely]'), 'citizen-trade': (e) => `[Bought ${e.item}]`, 'citizen-help': () => '[A need is met]', 'ally-windup': () => '[Companion readies a blow]', 'ally-hit': () => '[Companion strikes]',
+};
+const CIT_GAP = { 'ally-windup': 1.2, 'ally-hit': 1.2, 'citizen-greet': 0.8, 'ally-down': 0.6 };
+
+export function createGame({ mission, world, renderer: initialRenderer, input, hud, screens, audio, settings, onSettings, dev = false, npcs = null }) {
   let renderer = initialRenderer;
   let sim = null;
   let runner = null;
@@ -53,7 +65,8 @@ export function createGame({ mission, world, renderer: initialRenderer, input, h
     const lent = Array.isArray(mission.lends) ? mission.lends : [];
     const abilities = [...kit, ...lent];
     const weapon = abilities.includes(progress.weapon) ? progress.weapon : bestWeapon(abilities); // the weapon you last held, else the best you own
-    sim = createSim(world, { timerMode: settings.timer, abilities, weapon, seed: hashSeed(mission.id) + attempt, reduceMotion: settings.reduceMotion });
+    sim = createSim(world, { timerMode: settings.timer, abilities, weapon, seed: hashSeed(mission.id) + attempt, reduceMotion: settings.reduceMotion, npcs });
+    closeSheet(false);
     lastKit = ''; lastObj = ''; lastVitals = ''; lastStage = '';
     hud.setStyle?.(null); hud.setBoss?.(null);
     { const g = typeof document !== 'undefined' ? document.getElementById('game') : null; if (g?.dataset) g.dataset.fight = world.flow ? '1' : '0'; }
@@ -108,7 +121,7 @@ export function createGame({ mission, world, renderer: initialRenderer, input, h
   }
 
   function update(dt) {
-    if (paused || sim.status !== 'playing') return;
+    if (paused || sim.status !== 'playing' || cui.isOpen) return; // the talk sheet pauses the world and the clock (WCAG 2.2.1)
     const inp = input.read();
     let controls = inp;
     if (sim.foot) {
@@ -136,7 +149,54 @@ export function createGame({ mission, world, renderer: initialRenderer, input, h
   }
 
   const capAt = {}; const sayAt = {};
+  function citizenEvent(e) {
+    if (e.type === 'citizen-say') { if (!cui.isOpen) hud.showCaption({ speaker: e.speaker, text: e.text }); return; } // in the sheet the line is already on screen and read out
+    if (e.type === 'dharma') { hud.cue?.(`[Lamp: ${e.tier}]`); hud.announce(`Lamp of Dharma ${e.delta > 0 ? 'brighter' : 'dimmer'}: ${e.tier}.`); return; }
+    const f = CIT_CUE[e.type]; if (!f) return; const gap = CIT_GAP[e.type] ?? 0;
+    if (gap && capAt[e.type] != null && sim.elapsed - capAt[e.type] < gap) return; capAt[e.type] = sim.elapsed;
+    const text = f(e); hud.cue?.(text); if (!/^\[(Companion (readies|strikes))/.test(text)) hud.announce(text.replace(/[\[\]]/g, ''));
+  }
+
+  // ---- the talk and orders sheet (src/citizen-ui.js): opening it pauses the world; every choice is answered by src/citizens.js
+  function talkModel(id, page = 'root', line = '') {
+    const m = menuFor(sim, id, page); if (!m) return null;
+    return { kind: 'citizen', id, page, title: m.name, sub: `${m.role} \u00b7 ${cui.moodWord(m.mood)} \u00b7 Trust ${m.trust} \u00b7 ${m.coins} coins`, line: line || m.line || m.said || '', choices: m.choices };
+  }
+  function ordersModel(line = '') {
+    const ui = sim.npcData.ui; const names = sim.crew.order.map((i) => sim.citizens.find((c) => c.id === i)?.name).filter(Boolean).join(', ');
+    return { kind: 'orders', title: ui.orders, sub: `${sim.crew.order.length} of ${sim.crew.max}: ${names}`, line: line || ui[`cmd_${sim.crew.command}`] || '',
+      choices: [...COMMANDS, 'release'].map((v) => ({ verb: 'cmd', arg: v, label: ui[v], pressed: v === 'release' ? null : v === sim.crew.command, aria: `${ui[v]}: whole band` })) };
+  }
+  function lockWorld() { input.state.enabled = false; input.reset(); }
+  function openTalk() {
+    if (!sim?.citizens?.length || paused || sim.status !== 'playing' || cui.isOpen) return;
+    const c = nearestCitizen(sim); if (!c) { hud.announce('No one is close enough to talk to.'); return; }
+    setTalk(sim, c.id); lockWorld(); cui.show(talkModel(c.id));
+  }
+  function openOrders() {
+    if (!sim?.citizens?.length || paused || sim.status !== 'playing' || cui.isOpen) return;
+    if (!sim.crew.order.length) { hud.announce('No companions yet. Ask someone to join you.'); return; }
+    lockWorld(); cui.show(ordersModel());
+  }
+  function closeSheet(refocus = true) {
+    if (sim?.citizens) setTalk(sim, null);
+    if (cui.isOpen) cui.hide(refocus ? 'pause-btn' : null);
+    if (sim && sim.status === 'playing' && !paused && refocus) { input.state.enabled = true; input.reset(); }
+  }
+  function chooseSheet(c, model) {
+    if (model.kind === 'orders') {
+      const r = command(sim, c.arg); for (const e of flushCitizenEvents(sim)) onEvent(e);
+      if (r.ok) { closeSheet(); hud.announce(r.line); } else cui.update(ordersModel(r.line));
+      return;
+    }
+    const r = act(sim, model.id, c.verb, c.arg);
+    for (const e of flushCitizenEvents(sim)) onEvent(e);
+    cui.update(talkModel(model.id, r.page || 'root', r.line));
+  }
+  const cui = createCitizenUi(typeof document !== 'undefined' ? document : { getElementById: () => null, defaultView: null }, { onTalk: openTalk, onOrders: openOrders, onChoose: chooseSheet, onClose: () => closeSheet() });
+
   function onEvent(e) {
+    if (sim.citizens?.length) citizenEvent(e);
     runner.handle(e, sim.elapsed);
     if (!settings.reduceMotion && SHAKE[e.type]) { effects.shake = Math.max(effects.shake, SHAKE[e.type]); if (e.type === 'hurt') { effects.flash = 1; hud.hitFlash?.(); } }
     audio.playEvent(e);
@@ -153,6 +213,7 @@ export function createGame({ mission, world, renderer: initialRenderer, input, h
   }
 
   function endRun(won, reason) {
+    closeSheet(false);
     input.state.enabled = false;
     input.reset();
     hud.clearCaption();
@@ -177,10 +238,12 @@ export function createGame({ mission, world, renderer: initialRenderer, input, h
     renderer.render(frame);
     minimap.draw(frame);
     hud.setProps?.(frame);
+    if (frame.citizens.length) { const h = frame.hud; cui.setPrompt(h.citizenPrompt ? { id: h.citizenId, text: h.citizenPrompt } : null); cui.setCrew(h.crew, h.crewMax); cui.setDharma({ value: h.dharmaValue, tier: h.dharmaTier }); }
   }
 
   function pause() {
     if (!sim || sim.status !== 'playing') return;
+    if (cui.isOpen) closeSheet(false);
     if (paused) { if (screens.current === 'screen-pause') resume(); return; }
     paused = true; input.state.enabled = false; input.reset();
     screens.show('screen-pause');

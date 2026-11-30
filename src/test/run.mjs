@@ -414,6 +414,7 @@ import { registerSangam } from './sangam.mjs'; registerSangam(test);
 import { registerPhase2 } from './phase2.mjs'; await registerPhase2(test);
 import { registerCombat2 } from './combat2.mjs'; await registerCombat2(test);
 import { registerProps } from './props.mjs'; registerProps(test);
+import { registerCitizens } from './citizens.mjs'; registerCitizens(test);
 import { registerDvapara } from './dvapara2.mjs'; registerDvapara(test);
 import { registerChakra } from './chakra.mjs'; registerChakra(test);
 import { registerMonetize } from './monetize.mjs'; registerMonetize(test);

@@ -21,6 +21,11 @@
 //   player.held: null | {id, kind, name, cls, uses, maxUses, durability, crack, twoHands, canThrow, fire, guard}; player.weapon is 'none' while a prop is held
 //   enemies[].carry: prop kind in hand or null (unarmed), enemies[].rearm: null | {propId, grabbing, t 0..1} (walking to / bending for a loose prop)
 //   hud: {heldName, heldDurability 0..1, heldCrack, prompt (<= 3 words, '' when none), promptProp}
+//   citizens: [{id, npc, name, role, personality, look {age, build, skin, garment, headgear}, label, year, x, y, angle, facing, state: idle|walk|talk|refuse|flee|down|follow|hold|guard|fetch|fight|distract|dodge|windup|active|recover,
+//               speed (units/s, for the walk cycle), mood: calm|warm|wary|scared|angry, trust, companion, slot (0..3 or -1), command, carry (prop kind or null), hpFrac, said (a line, '' when quiet), saying, greeting (0..1 while the namaste pose plays), talking, prompt (the nearest one the player can talk to), down, scared, protectedRole,
+//               attack: null | {phase: windup|active|recover, phaseT 0..1, reach, halfArc, angle}}]  and  crew: {count, max, command: follow|hold|attack|fetch|guard|distract, order [ids], target (enemy id or null), guard {x,y} or null},
+//   dharma: {value -6..6, tier: Radiant|Bright|Steady|Dim|Shadowed, min, max}  (docs/review/citizen-hooks.md)
+//   hud.citizenPrompt: text such as "Talk: Kayal" or '' and hud.citizenId, hud.crew (companions now), hud.crewMax, hud.dharmaValue, hud.dharmaTier
 //   pickups: [{id,x,y,kind,taken}], targets: [{id,x,y,flash 0..1}],
 //   arrows: [{x,y,angle}] (the player's, in flight), projectiles: [{x,y,angle,from: 'player'|'enemy',kind:'arrow'}] (every arrow in flight),
 //   obstacles: [{x,y,w,d,kind: lowwall|beam|grass|ledge|pit}], events: [{type,x,y,...}] (one-shot, drained by this call),
@@ -29,6 +34,7 @@
 //   effects: {shake: 0..1, flash: 0..1}, reducedMotion: boolean, time: seconds
 // }
 // Contract for the renderer: see docs/review/combat-hooks.md.
+import { citizensFrame } from './citizens.js';
 import { COMBAT, kitOf, comboSetFor, dodgeInvulnerable, attackClear, MAX_ATTACKERS, propsFrame, heldFrame, propPrompt } from './combat.js';
 export const RENDERER_METHODS = ['resize', 'setWorld', 'render'];
 
@@ -74,6 +80,7 @@ export function makeFrame(sim, effects, reducedMotion, cam = {}, extra = {}) {
   const fx = sim.fx ? sim.fx.splice(0) : []; // one-shot feedback: each event is shown in exactly one frame
   const live = (sim.enemies || []);
   const heavySpec = p ? comboSetFor(p).heavy : null;
+  const cit = citizensFrame(sim);
   const held = p && sim.rules2 ? heldFrame(sim) : null; const prompt = sim.rules2 ? propPrompt(sim) : null;
   return {
     player: {
@@ -87,7 +94,9 @@ export function makeFrame(sim, effects, reducedMotion, cam = {}, extra = {}) {
     arrows: (sim.arrows || []).filter((a) => a.active).map((a) => ({ x: a.x, y: a.y, angle: a.angle })),
     projectiles: [...(sim.arrows || []).filter((a) => a.active).map((a) => ({ x: a.x, y: a.y, angle: a.angle, from: 'player', kind: 'arrow' })), ...(sim.eArrows || []).filter((a) => a.active).map((a) => ({ x: a.x, y: a.y, angle: a.angle, from: 'enemy', kind: 'arrow' }))],
     props: sim.rules2 ? propsFrame(sim) : [],
-    hud: { heldName: held ? held.name : '', heldDurability: held ? held.durability : 0, heldCrack: held ? held.crack : 0, prompt: prompt ? prompt.text : '', promptProp: prompt ? prompt.propId : null },
+    hud: { heldName: held ? held.name : '', heldDurability: held ? held.durability : 0, heldCrack: held ? held.crack : 0, prompt: prompt ? prompt.text : '', promptProp: prompt ? prompt.propId : null,
+      citizenPrompt: cit.promptText || '', citizenId: cit.promptId || null, crew: cit.crew.count, crewMax: cit.crew.max, dharmaValue: cit.dharma.value, dharmaTier: cit.dharma.tier },
+    citizens: cit.citizens, crew: cit.crew, dharma: cit.dharma,
     pickups: (sim.pickups || []).map((k) => ({ id: k.id, x: k.x, y: k.y, kind: k.kind, taken: k.taken })),
     obstacles: (sim.world.obstacles || []).map((o) => ({ x: o.x, y: o.y, w: o.w, d: o.d, kind: o.kind })),
     events: fx,

@@ -5,12 +5,15 @@
 // Feet are planted by grounding: after the leg angles are chosen, the pelvis height is set so the lowest foot touches the floor (no sliding up or sinking),
 // and the walk cycle advances by distance travelled (see strideMetres), so the step length matches the ground speed.
 import { parseClipsGlb, fillRest, sampleClip } from './clips/gltf-anim.js';
-import { planClips } from './clips/plan.js';
+import { planClips, speedMs } from './clips/plan.js';
 export const BONES = ['hips_root', 'hips', 'spine', 'chest', 'neck', 'head',
   ...['L', 'R'].flatMap((s) => [`shoulder_${s}`, `upperarm_${s}`, `forearm_${s}`, `hand_${s}`, `thumb_${s}`, `fingers_${s}`, `fingers2_${s}`, `thigh_${s}`, `shin_${s}`, `foot_${s}`, `toe_${s}`])];
 export const REST = { upperarm_L: [0.02, 0.1, -0.66], upperarm_R: [0.02, -0.1, 0.66], forearm_L: [0.8, 0, 0], forearm_R: [0.8, 0, 0], shoulder_L: [0, 0, -0.06], shoulder_R: [0, 0, 0.06],
   thumb_L: [0, 0, 0.2], thumb_R: [0, 0, -0.2], fingers_L: [0.25, 0, 0], fingers_R: [0.25, 0, 0], fingers2_L: [0.3, 0, 0], fingers2_R: [0.3, 0, 0] };
 export const STRIDE_WALK = 1.4; export const STRIDE_RUN = 2.5; // metres per full cycle (two steps)
+// Metres of ground per cycle at a ground speed v (m/s): the stride of the clip that is playing (walk 1.4, jog 1.95, sprint 2.5), with short ramps where the
+// clips cross-fade. Matching the stride to the playing clip is what keeps the planted foot still; the cadence (cycles per second) is free to follow the speed.
+export function strideFor(v) { const sm = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); }; return 1.4 + 0.55 * sm((v - 1.9) / 0.5) + 0.55 * sm((v - 3.4) / 0.5); }
 export const LEGS = { l1: 0.418, l2: 0.375 }; // thigh and shin length in metres; the loader overwrites these from the GLB
 const TAU = Math.PI * 2;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -62,7 +65,7 @@ export function poseProcedural(o, c) {
     set(o, 'thigh_' + side, tx, 0, sg * 0.03 * mv); set(o, 'shin_' + side, kx, 0, 0);
     const ankle = -(tx + kx) * 0.85 + 0.35 * ck; set(o, 'foot_' + side, ankle, 0, 0); set(o, 'toe_' + side, mv * 0.3 * Math.max(0, -ss) * Math.max(0, cc) + 0.4 * ck * 0.5, 0, 0);
     const k = side === 'L' ? 0 : 1; L.thigh[k] = tx; L.shin[k] = kx;
-    const aa = lerp(0.015 * b, 0.55 * lerp(0.8, 1.45, r) * ss, mv);
+    const aa = lerp(0.015 * b, 0.55 * lerp(0.8, 1.45, r) * ss * (c.held && c.held[side] ? 0.2 : 1), mv);
     set(o, 'upperarm_' + side, REST['upperarm_' + side][0] + aa * (1 - ck * 0.5) - 0.25 * r * mv - 0.5 * ck, REST['upperarm_' + side][1], REST['upperarm_' + side][2]);
     set(o, 'forearm_' + side, REST['forearm_' + side][0] - 0.15 * mv - lerp(0, 0.95, r * mv) - 0.3 * Math.max(0, -ss) * mv - 0.35 * ck, 0, 0);
     set(o, 'shoulder_' + side, 0, 0, REST['shoulder_' + side][2] + 0.012 * b * (side === 'L' ? 1 : -1));
@@ -260,6 +263,68 @@ export function springStep(j, target, dt, k = 90, d = 9, lo = -0.7, hi = 1.1) {
 // Time warp for hit-stop and slow motion: returns the dt a clip should advance by. During a hit-stop (seconds left) the clip is frozen; scale slows it.
 export function warpDt(dt, { hitstop = 0, timeScale = 1 } = {}) { return hitstop > 0 ? 0 : dt * timeScale; }
 
+
+// ======================================================================================================================================
+// Natural locomotion layer: what the authored cycle does not carry on its own. Applied on top of the clip pose, each part scaled by the person's gait.
+//  - weight shift: the pelvis slides over the stance foot (the thighs lean back under it so the planted foot does not slide sideways), the pelvis rolls, the
+//    spine counter-rolls and the head stays level; at rest the weight drifts slowly from foot to foot
+//  - counter-rotation: shoulders turn against the hips a little more than the clip does; the head cancels most of it
+//  - arms: swing scaled by the gait, and the elbow folds as the hand comes forward (a straight swinging arm reads as a robot)
+//  - lean: forward with speed, into a turn (centripetal), plus the person's posture
+//  - breathing at every speed
+// gait: {swing, elbow, lean, sway, roll, head, tilt, shrug, breath}; all optional, 1 or 0 is the clip as authored.
+export const GAIT0 = { swing: 1, elbow: 0.2, lean: 0, sway: 1, roll: 1, head: 1, tilt: 0, shrug: 0, breath: 1, twist: 1 };
+const phaseCache = {};
+// cycle fraction at which the left foot is in mid-stance, found from the clip itself (the left thigh swings back fastest there)
+function stancePhase(name) {
+  if (phaseCache[name] !== undefined) return phaseCache[name]; const c = CLIPS.get(name); if (!c) return 0.5;
+  const b = BONES.indexOf('thigh_L'); let best = -9; let bf = 0; for (let f = 0; f < c.n; f++) { const v = c.rot[(((f + 1) % c.n) * c.NB + b) * 3] - c.rot[(f * c.NB + b) * 3]; if (v > best) { best = v; bf = f; } }
+  return (phaseCache[name] = bf / c.n);
+}
+export function naturalize(o, c, plan, held) {
+  const G = c.gait ? { ...GAIT0, ...c.gait } : GAIT0; const red = !!c.reduced; const time = c.time || 0; const R = o.rot;
+  const v = speedMs(clamp01(c.speed || 0)); const lw = plan.loco ? smooth((v - 0.15) / 0.55) : 0; const idleW = plan.loco ? 1 - lw : 0; const sp = clamp01((v - 0.5) / 3.5);
+  const seed = c.seed || 0;
+  // breathing (all states, tiny); under reduced motion only the static posture
+  if (!red) { const br = Math.sin(time * TAU / 3.7 + seed) * G.breath; R.chest[0] += -0.012 * br; R.spine[0] += 0.006 * br; R.shoulder_L[2] += 0.01 * br; R.shoulder_R[2] -= 0.01 * br; R.head[0] += 0.006 * br; }
+  if (!plan.loco) return;
+  const rest = (n, i) => (REST[n] ? REST[n][i] : 0);
+  // posture of the person
+  R.spine[0] += G.lean * (1 - 0.5 * lw) + 0.06 * sp; R.head[0] -= G.lean * 0.6 + 0.06 * sp; R.head[2] += G.tilt; R.shoulder_L[2] += G.shrug; R.shoulder_R[2] -= G.shrug;
+  if (red) return;
+  const ph = stancePhase(v < 2.1 ? 'walk' : v < 3.4 ? 'jog' : 'sprint'); const sw = Math.cos(TAU * ((c.cycle || 0) - ph)); // +1 at left mid-stance, -1 at right
+  const amp = (v < 2.1 ? 0.022 : v < 3.4 ? 0.016 : 0.01) * G.sway * lw;
+  // idle weight shift: slow, a different rhythm per person
+  const drift = idleW * 0.012 * G.sway * Math.sin(time * TAU / (6.5 + (seed % 3)) + seed * 2.1);
+  const dx = amp * sw + drift; o.sway += dx; const comp = -dx / 0.8; R.thigh_L[2] += comp; R.thigh_R[2] += comp; // legs lean back under the pelvis
+  const roll = 0.035 * G.roll * lw * sw + 0.02 * G.roll * idleW * Math.sin(time * TAU / (6.5 + (seed % 3)) + seed * 2.1);
+  R.hips_root[2] += roll; R.thigh_L[2] -= roll; R.thigh_R[2] -= roll; /* the legs stay under the body: the pelvis tilts above planted feet */ R.spine[2] -= roll * 0.7; R.chest[2] -= roll * 0.2; R.head[2] -= roll * 0.3;
+  // counter-rotation of the shoulders against the pelvis, head stays on course
+  const ex = 0.28 * G.twist * lw; R.spine[1] *= 1 + ex; R.chest[1] *= 1 + ex; R.hips_root[1] *= 1 + 0.2 * G.twist * lw; R.head[1] -= 0.35 * (R.spine[1] + R.chest[1]) * lw;
+  // arms: a free arm swings by the gait factor and folds at the elbow when forward
+  for (const s of ['L', 'R']) {
+    if (held[s]) continue; const ua = R['upperarm_' + s]; const fa = R['forearm_' + s]; const r0 = rest('upperarm_' + s, 0);
+    ua[0] = r0 + (ua[0] - r0) * (1 + (G.swing - 1) * lw); const fwd = clamp01(-(ua[0] - r0) / 0.45);
+    fa[0] += lw * G.elbow * (0.5 + 1.1 * fwd) * (1 + 0.5 * sp); ua[2] += (s === 'L' ? -1 : 1) * 0.04 * lw; // a little clear of the hip
+  }
+  // lean into a turn: top of the body toward the inside, proportional to speed and turn rate
+  if (c.turnRate) { const tl = Math.max(-0.16, Math.min(0.16, c.turnRate * v * 0.045)) * (0.3 + 0.7 * lw); R.spine[2] -= tl; R.hips_root[2] -= tl * 0.4; R.thigh_L[2] += tl * 0.4; R.thigh_R[2] += tl * 0.4; R.head[2] += tl * 0.5; o.sway -= tl * 0.02;
+    const lead = Math.max(-1, Math.min(1, c.turnRate * 0.12)); R.head[1] += lead * 0.5; R.neck[1] += lead * 0.2; R.chest[1] += lead * 0.12; }
+}
+
+export const hash01 = (x) => { let h = Math.imul(Math.floor(x) ^ 0x9e3779b9, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
+// Each person walks in their own way, from the look's seed and role: arm swing, elbow fold, pelvis sway and roll, posture (lean, head tilt, shrug), breathing
+// depth, how often they change what they are doing, and a stride within 4 per cent of the cycle (more than that and the planted foot would slide).
+export function gaitFor(L) {
+  let hk = 0; const r = () => hash01(L.seed * 977 + 31 + 7919 * ++hk); const u = (a, b) => a + (b - a) * r(); const g = { swing: u(0.7, 1.1), elbow: u(0.1, 0.4), lean: u(-0.02, 0.06), sway: u(0.7, 1.4), roll: u(0.7, 1.3), head: 1, tilt: u(-0.05, 0.05), shrug: u(-0.015, 0.02), breath: u(0.7, 1.5), twist: u(0.7, 1.3), stride: u(0.98, 1.02), gestPer: u(4.5, 9) };
+  if (L.role === 'soldier' || L.role === 'boss') { g.lean = -0.01 + u(-0.01, 0.02); g.swing *= 0.9; g.sway *= 0.8; g.twist *= 0.8; g.tilt *= 0.3; }
+  else if (L.role === 'raider') { g.sway *= 1.25; g.roll *= 1.2; g.lean += 0.03; g.swing *= 1.1; }
+  else if (L.role === 'hero') { g.swing = 0.95; g.elbow = 0.3; g.lean = 0.01; g.sway = 1.1; g.tilt = 0; g.shrug = 0; g.stride = 1; }
+  if (L.stoop) { g.lean += L.stoop * 0.4; g.swing *= 0.7; g.sway *= 1.2; g.stride *= 0.98; }
+  if (L.female) { g.sway *= 1.1; g.roll *= 1.1; }
+  return g;
+}
+
 const ARM_BONE = /^(shoulder|upperarm|forearm|hand|thumb|fingers|fingers2)_/;
 export function pose(o, c) {
   poseProcedural(o, c);
@@ -270,12 +335,19 @@ export function pose(o, c) {
   for (let i = 0; i < plan.layers.length; i++) { const l = plan.layers[i]; const cl = CLIPS.get(l.name); const tt = reduced && plan.loco ? 0 : l.t; sampleClip(cl, tt, T, BONES, i === 0 ? 1 : l.w); }
   void first;
   // carried things keep the procedural arms (the hand grip is tuned for the prop in the hand); the clip drives everything else
-  const keepArms = plan.carryArms && ((c.weapon && c.weapon !== 'none') || (c.carry && c.carry !== 'none') || c.guard);
-  for (const n of BONES) { if (keepArms && ARM_BONE.test(n)) continue; const a = o.rot[n]; const b = T.rot[n]; a[0] = b[0]; a[1] = b[1]; a[2] = b[2]; }
-  o.lift = T.lift; o.sway = T.sway; o.fwd = T.fwd; o.clip = plan.layers.map((l) => l.name).join('+'); o.snap = plan.snap || 0;
+  // Per side: an arm that holds something keeps the procedural hold pose (the grip is tuned for the prop) with a little of the clip's swing mixed in;
+  // a free arm is driven by the clip. c.held = {L, R} says which hands hold something; without it both arms follow the old rule.
+  const anyHeld = (c.weapon && c.weapon !== 'none') || (c.carry && c.carry !== 'none') || c.guard;
+  const held = c.held || { L: anyHeld, R: anyHeld };
+  for (const n of BONES) {
+    const side = n.endsWith('_L') ? 'L' : n.endsWith('_R') ? 'R' : ''; const a = o.rot[n]; const b = T.rot[n];
+    if (plan.carryArms && ARM_BONE.test(n) && side && (held[side] || c.guard)) { const m = n.startsWith('upperarm') || n.startsWith('forearm') ? 0.3 : 0; if (m) { a[0] += (b[0] - a[0]) * m; a[1] += (b[1] - a[1]) * m * 0.5; } continue; }
+    a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
+  }
+  o.lift = T.lift; o.sway = T.sway; o.fwd = T.fwd; o.clip = plan.layers.map((l) => l.name).join('+'); o.snap = plan.snap || 0; o.loco = !!plan.loco;
+  naturalize(o, c, plan, held);
   // additive layers: look-at with limits, turn lead, and impact tremor during a hit-stop (none under reduced motion)
   if (c.look) applyLook(o, c.look.yaw || 0, c.look.pitch || 0, c.look.amount ?? 1);
-  if (c.turnRate && !c.reduced) { const lead = Math.max(-1, Math.min(1, c.turnRate * 0.12)); o.rot.head[1] += lead * 0.5; o.rot.neck[1] += lead * 0.2; o.rot.chest[1] += lead * 0.12; }
   if (c.hitstop > 0 && !c.reduced) { const sh = Math.sin((c.time || 0) * 160) * 0.012 * Math.min(1, c.hitstop / 0.05); o.rot.chest[2] += sh; o.rot.head[0] += sh * 0.6; o.rot.upperarm_R[0] += sh; }
   if (o.mem) o.blink = blinkAt(c.time || 0, c.seed || 0);
   return o;

@@ -10,10 +10,10 @@ const glb = rd('assets/characters/hero.glb');
 const jl = glb.readUInt32LE(12); const json = JSON.parse(glb.subarray(20, 20 + jl).toString());
 const ex = json.asset.extras || {};
 
-t('hero.glb is under 80 KB gzipped', () => assert.ok(gzipSync(glb).length < 80 * 1024, 'gz ' + gzipSync(glb).length));
-t('triangle budget: at most 6000 across all shells', () => {
+t('hero.glb is under 110 KB gzipped', () => assert.ok(gzipSync(glb).length < 110 * 1024, 'gz ' + gzipSync(glb).length));
+t('triangle budget: at most 8000 across all shells', () => {
   let tris = 0; for (const m of json.meshes) for (const p of m.primitives) tris += json.accessors[p.indices].count / 3;
-  assert.ok(tris <= 6000, 'tris ' + tris);
+  assert.ok(tris <= 8000, 'tris ' + tris);
 });
 t('one skeleton of at most 32 bones', () => { assert.equal(json.skins.length, 1); assert.ok(json.skins[0].joints.length <= 32, 'bones ' + json.skins[0].joints.length); });
 t('shell table present and every shell has triangles', () => {

@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 const root = new URL('../../', import.meta.url);
 const t = (name, fn) => { try { fn(); console.log('PASS  anim: ' + name); } catch (e) { console.log('FAIL  anim: ' + name + ' ' + e.message); process.exitCode = 1; } };
 const A = await import('../gfx/human/anim.js');
-const { BONES, CLIPS, installClips, clearClips, pose, poseProcedural, makePose, blendPose, applyLook, LOOK_LIMIT, blinkAt, springStep, warpDt, REST } = A;
+const { copyPose, gaitFor, naturalize, hash01, BONES, CLIPS, installClips, clearClips, pose, poseProcedural, makePose, blendPose, applyLook, LOOK_LIMIT, blinkAt, springStep, warpDt, REST } = A;
 const { phaseTime, speedMs } = await import('../gfx/human/clips/plan.js');
 const GROUPS = ['loco', 'combat', 'react', 'interact'];
 const sizes = {};
@@ -53,8 +53,8 @@ t('locomotion cycles: stance foot slides at most 3 cm and nothing goes below the
   for (const n of ['walk', 'jog', 'sprint', 'crouch_walk']) { const c = CLIPS.get(n); assert.ok(c.extras.slide_cm !== undefined, n + ' has no foot report'); assert.ok(c.extras.slide_cm <= 3, `${n} slide ${c.extras.slide_cm} cm`); assert.ok(c.extras.min_y_cm >= -1, `${n} below floor ${c.extras.min_y_cm} cm`); }
 });
 t('stride matches the game: strides are 1.4, 1.95 and 2.5 m per cycle at 1.4, 2.8 and 4.0 m/s, within 10 percent of the speed index.js derives', () => {
-  const rr = (v) => Math.max(0, Math.min(1, (v - 1.8) / 2.2)); const stride = (v) => 1.4 + (2.5 - 1.4) * rr(v);
-  for (const [n, v] of [['walk', 1.4], ['jog', 2.8], ['sprint', 4.0]]) { const c = CLIPS.get(n); const ratio = c.extras.stride / stride(v); assert.ok(ratio > 0.9 && ratio < 1.1, `${n} stride ratio ${ratio.toFixed(2)}`); assert.ok(Math.abs(c.extras.speed - v) / v < 0.1, `${n} speed ${c.extras.speed}`); }
+  const stride = A.strideFor;
+  for (const [n, v] of [['walk', 1.4], ['jog', 2.8], ['sprint', 4.0]]) { const c = CLIPS.get(n); const ratio = c.extras.stride / stride(v); assert.ok(ratio > 0.97 && ratio < 1.03, `${n} stride ratio ${ratio.toFixed(2)}`); assert.ok(Math.abs(c.extras.speed - v) / v < 0.1, `${n} speed ${c.extras.speed}`); }
 });
 t('IK reach: arms and legs hit their (reach-limited) targets within 3 cm in every clip, and the amount a hand target had to be pulled into reach is stored and bounded (the arm is 0.53 m straight and the wrist cannot fold closer than 0.34 m to the shoulder joint, so folded guard poses are pushed out by up to 0.3 m; no shaft enters the chest, see shaft_mm)', () => { for (const c of clips) { if (c.extras.ikres_mm !== undefined) assert.ok(c.extras.ikres_mm <= 30, `${c.name} arm residual ${c.extras.ikres_mm} mm`); if (c.extras.legres_mm !== undefined) assert.ok(c.extras.legres_mm <= 30, `${c.name} leg residual ${c.extras.legres_mm} mm`); if (c.extras.clamp_mm !== undefined) assert.ok(c.extras.clamp_mm <= 300, `${c.name} clamp ${c.extras.clamp_mm} mm`); } });
 t('two-handed grips: the shaft between the hands never runs inside the chest (staff, spear, club, captain)', () => { let n = 0; for (const c of clips) { if (c.extras.shaft_mm === undefined) continue; n++; assert.ok(c.extras.shaft_mm <= 10, `${c.name} shaft inside chest ${c.extras.shaft_mm} mm`); } assert.ok(n >= 4, 'no two-handed clips reported'); });
@@ -113,4 +113,41 @@ t('hit-stop time warp: frozen during a hit-stop, scaled in slow motion, and the 
   pose(a, c); pose(b, { ...c, hitstop: 0.06 }); assert.ok(a.rot.chest[2] !== b.rot.chest[2]); pose(b, { ...c, hitstop: 0.06, reduced: true }); assert.equal(a.rot.chest[2], b.rot.chest[2]);
 });
 t('procedural fallback still matches the old behaviour used by the hero-assets tests (poseProcedural is exported)', () => assert.equal(typeof poseProcedural, 'function'));
-void REST; void blendPose;
+
+
+// ---- round 2: natural locomotion, crowd variety, state routing ----
+const fresh = () => { const p = makePose(); return p; };
+// a person who has been walking for 1.5 s (so start-up clips are over), then posed at the given cycle phase
+const walker = (over = {}) => { const p = makePose(); let tm = 0; for (let i = 0; i < 90; i++) { tm += 1 / 60; pose(p, walkCtx((i / 60) % 1, { time: tm, ...over })); } return (cyc) => { tm += 1 / 60; pose(p, walkCtx(cyc, { time: tm, ...over })); return p; }; };
+const walkCtx = (cycle, over = {}) => ({ state: 'idle', cycle, speed: 0.5, time: 10 + cycle, weapon: 'none', held: { L: false, R: false }, gait: undefined, ...over });
+t('walk: the pelvis shifts over the stance foot, in step with the cycle, and the shift reverses half a cycle later', () => {
+  const w = walker(); const xs = []; for (let k = 0; k < 20; k++) { xs.push(w(k / 20).sway); }
+  const mx = Math.max(...xs); const mn = Math.min(...xs); assert.ok(mx - mn > 0.025, `sway range ${(mx - mn) * 100} cm`); assert.ok(mx > 0.01 && mn < -0.01, 'sway is centred');
+  const i = xs.indexOf(mx); assert.ok(xs[(i + 10) % 20] < 0, 'half a cycle later the weight is on the other side');
+});
+t('walk: free arms fold at the elbow as the hand comes forward and swing less than the unscaled clip; a held arm keeps its hold pose', () => {
+  const w = walker(); let maxFlex = 0; for (let k = 0; k < 20; k++) { const p = w(k / 20); const fwd = -(p.rot.upperarm_L[0] - REST.upperarm_L[0]); if (fwd > 0.3) maxFlex = Math.max(maxFlex, p.rot.forearm_L[0]); } assert.ok(maxFlex > 0.5, 'elbow flexion with the hand forward ' + maxFlex);
+  const a = walker()(0.3); const bb = walker({ held: { L: true, R: false }, carry: 'lamp' })(0.3); const b = bb; assert.ok(Math.abs(a.rot.upperarm_L[0] - b.rot.upperarm_L[0]) > 0.1, 'held arm differs'); assert.ok(Math.abs(a.rot.upperarm_R[0] - b.rot.upperarm_R[0]) < 1e-9, 'the free arm is unchanged');
+});
+t('lean into a turn: top of the body leans to the inside, the side follows the turn direction, none under reduced motion', () => {
+  const L = { rot: JSON.parse(JSON.stringify(walker({ turnRate: 3 })(0.2).rot)) }; const R = { rot: JSON.parse(JSON.stringify(walker({ turnRate: -3 })(0.2).rot)) }; const N = { rot: JSON.parse(JSON.stringify(walker({ turnRate: 0 })(0.2).rot)) };
+  assert.ok(L.rot.spine[2] < N.rot.spine[2] - 0.05 && R.rot.spine[2] > N.rot.spine[2] + 0.05); const Q = walker({ turnRate: 3, reduced: true })(0.2); assert.ok(Math.abs(Q.rot.spine[2] - N.rot.spine[2]) < 0.05);
+});
+t('every person gets a different gait: 200 seeds give wide, distinct swing, sway, lean and gesture timing; strides stay within 4 percent; hash is spread over 0..1', () => {
+  const gs = []; for (let s = 1; s <= 200; s++) gs.push(gaitFor({ seed: s, role: 'townsperson' }));
+  for (const k of ['swing', 'sway', 'lean', 'tilt', 'gestPer']) { const v = gs.map((g) => g[k]); const lo = Math.min(...v); const hi = Math.max(...v); assert.ok(hi - lo > 0.2 * Math.abs(hi + lo) / 2 || hi - lo > 0.05, `${k} range ${lo}..${hi}`); assert.equal(new Set(v.map((x) => x.toFixed(6))).size, 200, k + ' repeats'); }
+  for (const g of gs) assert.ok(g.stride >= 0.96 - 1e-9 && g.stride <= 1.04 + 1e-9);
+  const m = [...Array(500)].reduce((a, _, i) => a + hash01(i * 17 + 3), 0) / 500; assert.ok(m > 0.4 && m < 0.6, 'hash mean ' + m);
+});
+t('states from the sim route to authored clips: knockdown, getup, pickup, throw, namaste, nod, crowd gestures, directional hits, in-place turn', () => {
+  const want = { knockdown: 'knockdown', getup: 'getup', pickup: 'pickup', throw: 'throw_over', namaste: 'namaste', nod: 'nod', crowd: 'crowd_', talk: 'talk_' };
+  for (const [st, nm] of Object.entries(want)) { const p = fresh(); pose(p, { state: st, t: 0.4, time: 3, seed: 0.5 }); assert.ok(p.clip && p.clip.startsWith(nm), `${st} played ${p.clip}`); }
+  const dirs = { 0: 'hit_front', 1.57: 'hit_left', 3.14: 'hit_back', 4.71: 'hit_right' }; for (const [d, nm] of Object.entries(dirs)) { const p = fresh(); pose(p, { state: 'hurt', t: 0.2, time: 3, hitDir: Number(d) }); assert.equal(p.clip, nm); }
+  const p = fresh(); for (let i = 0; i < 30; i++) pose(p, { state: 'idle', cycle: 0, speed: 0, time: 3 + i / 60, turnRate: 3 }); assert.ok(/turn_L/.test(p.clip), 'turning left on the spot played ' + p.clip);
+});
+t('walk to idle and idle to walk blend without a pop: no bone moves more than 0.2 rad per 60 fps frame while the speed ramps 0 to 1 and back', () => {
+  const p = fresh(); const prev = fresh(); let worst = 0; let cyc = 0; let sp = 0;
+  for (let i = 0; i < 600; i++) { sp = i < 300 ? Math.min(1, i / 240) : Math.max(0, 1 - (i - 300) / 240); cyc += speedMs(sp) * (1 / 60) / (1.4 + 1.1 * Math.max(0, Math.min(1, (speedMs(sp) - 1.8) / 2.2))); pose(p, { state: 'idle', cycle: cyc, speed: sp, time: i / 60, weapon: 'none', held: { L: false, R: false } });
+    if (i > 5) for (const b of BONES) { if (b.startsWith('toe_') || b.startsWith('fingers') || b.startsWith('thumb')) continue; for (let k = 0; k < 3; k++) { const d = Math.abs(p.rot[b][k] - prev.rot[b][k]); const lim = /^(shin|forearm|foot|thigh)/.test(b) ? 0.4 : 0.2; if (d / lim > worst && d < 3) worst = d / lim; } } copyPose(prev, p); }
+  assert.ok(worst < 1, 'largest per-frame step as a fraction of its limit (0.2 rad, 0.4 for legs and forearms) ' + worst.toFixed(3));
+});

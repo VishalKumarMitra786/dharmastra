@@ -28,6 +28,11 @@ export function createMinimap(canvas, world) {
         else if (hunting) ctx.fillRect(x - 4, y - 4, 8, 8);
         else { ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill(); }
       }
+      // Citizens: a small teal diamond; a companion is a larger diamond with a gold ring (shape and size, not colour alone).
+      for (const c of frame.citizens || []) {
+        const x = X(c.x), y = Y(c.y), r = c.companion ? 5 : 3.5; ctx.fillStyle = '#28e0d0'; ctx.strokeStyle = '#ffc247'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(x, y - r); ctx.lineTo(x + r, y); ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath(); ctx.fill(); if (c.companion) ctx.stroke();
+      }
       // Props on the ground: a small hollow triangle (a shape no other mark uses); the one that can be taken now is larger.
       ctx.strokeStyle = '#ffe9b0'; ctx.lineWidth = 1.5;
       for (const q of frame.props || []) {

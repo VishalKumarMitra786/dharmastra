@@ -22,14 +22,25 @@ export function parseLayout(layout) {
   }));
   const extras = parseExtras(layout, rows, ts);
   const props = parseProps(layout, rows, ts);
+  const citizenDefs = parseCitizens(layout, ts);
   return {
-    ...extras, props,
+    ...extras, props, citizenDefs,
     rules: layout.rules === 2 ? 2 : 1, objectiveDefs: Array.isArray(layout.objectives) ? layout.objectives : null,
     tileSize: ts, cols, rows: rows.length, width: cols * ts, height: rows.length * ts,
     solid, walls: mergeWalls(solid, ts), start, checkpoints, guards, timeLimit: layout.timeLimit,
     rank: layout.rank && typeof layout.rank === 'object' ? layout.rank : null, flow: Array.isArray(layout.flow) ? layout.flow : null, // style-rank goals and the ordered stages of a fight-driven level
     mode: layout.mode || 'chariot', theme: layout.theme || 'default', rowsText: rows,
   };
+}
+
+// layout.citizens: [{npc: 'lamp_seller', at: [col, row], angle?}] in tile units (data/npcs/*.json holds the person). A bad entry is skipped, never thrown.
+function parseCitizens(layout, ts) {
+  const out = [];
+  for (const d of Array.isArray(layout.citizens) ? layout.citizens : []) {
+    if (!d || typeof d.npc !== 'string' || !/^[a-z][a-z0-9_]{0,31}$/.test(d.npc) || !Array.isArray(d.at) || d.at.length !== 2 || !d.at.every(Number.isFinite)) continue;
+    out.push({ id: `c${out.length + 1}`, npc: d.npc, x: d.at[0] * ts, y: d.at[1] * ts, angle: Number.isFinite(d.angle) ? d.angle : 0 });
+  }
+  return out.slice(0, 16);
 }
 
 // Rules-2 tiles: = low wall (vault), ~ low beam (crouch), , tall grass (cover), H marked ledge (climb), _ pit or ditch (a shoved raider falls in; nobody walks in),

@@ -213,6 +213,31 @@ export function createRenderer2D(canvas) {
   }
   function drawLabel(text, x, y) { ctx.save(); ctx.font = 'bold 15px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 4; ctx.strokeStyle = C.outline; ctx.fillStyle = C.light; ctx.strokeText(text, x, y); ctx.fillText(text, x, y); ctx.restore(); }
 
+  // Citizens (docs/review/citizen-hooks.md). Placeholder shapes: a round body with a head dot toward the facing. A companion has a double gold ring and its slot number; shape and words carry the state, never colour alone.
+  const SKIN = ['#f1c9a0', '#e0ac7c', '#c98f5f', '#a9703f', '#7d4e2b', '#53341d'];
+  function drawCitizen(c, calm) {
+    const r = 14; const att = c.attack;
+    ctx.save(); ctx.translate(c.x, c.y);
+    if (att && att.phase === 'windup') { // a companion's blow is telegraphed like an enemy's: a dashed wedge that fills, in teal
+      const u = att.phaseT; ctx.save(); ctx.rotate(att.angle); ctx.fillStyle = `rgba(40,224,208,${0.1 + 0.35 * u})`; ctx.strokeStyle = C.light; ctx.lineWidth = 3; ctx.setLineDash([6, 5]);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, att.reach, -att.halfArc, att.halfArc); ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, att.reach * (0.25 + 0.75 * u), -att.halfArc, att.halfArc); ctx.closePath(); ctx.fill(); ctx.restore();
+    } else if (att && att.phase === 'active') { ctx.save(); ctx.rotate(att.angle); ctx.globalAlpha = calm ? 0.5 : 0.8; ctx.fillStyle = C.light; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, att.reach, -att.halfArc, att.halfArc); ctx.closePath(); ctx.fill(); ctx.restore(); }
+    if (c.down) { ctx.rotate(0.6); ctx.fillStyle = '#6b5a7a'; ctx.strokeStyle = C.outline; ctx.lineWidth = 3; ctx.beginPath(); ctx.ellipse(0, 0, r + 4, r - 4, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.restore(); drawLabel(c.companion ? `${c.name}: down` : 'Down', c.x, c.y - 24); return; }
+    const kid = c.look && c.look.age === 'child'; const rr = kid ? r * 0.75 : r;
+    ctx.fillStyle = c.companion ? '#2f7a8a' : '#8a6a9a'; ctx.strokeStyle = C.outline; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(0, 0, rr, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (c.companion) { ctx.strokeStyle = C.gold; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, rr + 4, 0, Math.PI * 2); ctx.stroke(); ctx.strokeStyle = C.outline; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(0, 0, rr + 7, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.rotate(c.angle || 0); ctx.fillStyle = SKIN[((c.look && c.look.skin) || 3) - 1] || SKIN[2]; ctx.beginPath(); ctx.arc(rr * 0.45, 0, rr * 0.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.rotate(-(c.angle || 0));
+    if (c.carry) { ctx.fillStyle = C.staff; ctx.fillRect(-6, -rr - 10, 12, 8); ctx.strokeRect(-6, -rr - 10, 12, 8); }
+    if (c.greeting > 0 && c.greeting < 1) { ctx.strokeStyle = C.light; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-8, -rr - 6); ctx.lineTo(0, -rr - 20); ctx.lineTo(8, -rr - 6); ctx.stroke(); } // joined hands (namaste)
+    ctx.restore();
+    if (c.companion) { ctx.save(); ctx.fillStyle = C.gold; ctx.strokeStyle = C.outline; ctx.lineWidth = 3; ctx.font = 'bold 12px system-ui'; ctx.textAlign = 'center'; ctx.strokeText(String(c.slot + 1), c.x, c.y + 4); ctx.fillText(String(c.slot + 1), c.x, c.y + 4); ctx.restore(); }
+    const word = c.scared ? 'Scared' : c.state === 'refuse' ? 'Turns away' : c.state === 'distract' ? 'Distracting' : c.state === 'fetch' ? 'Fetching' : c.state === 'guard' ? 'Guarding' : c.state === 'hold' ? 'Holding' : '';
+    if (c.prompt || c.companion || word) drawLabel(word ? `${c.name}: ${word}` : c.name, c.x, c.y - 26);
+  }
+
   function drawIcon(kind, x, y) {
     ctx.save(); ctx.translate(x, y - 34); ctx.lineJoin = 'round';
     ctx.fillStyle = C.icon; ctx.strokeStyle = C.outline; ctx.lineWidth = 4;
@@ -319,6 +344,8 @@ export function createRenderer2D(canvas) {
       if (frame.pickups) for (let i = 0; i < frame.pickups.length; i++) if (!frame.pickups[i].taken) drawPickup(frame.pickups[i], frame.time, calm);
       if (frame.props) { const pid = frame.hud ? frame.hud.promptProp : null; for (let i = 0; i < frame.props.length; i++) { const q = frame.props[i]; drawProp(q, frame.time, calm, q.id === pid && q.state === 'idle'); if (q.id === pid && q.state === 'idle' && frame.hud.prompt) drawLabel(frame.hud.prompt, q.x, q.y + 46); } }
       frame.guards.forEach(drawGuard);
+      if (frame.crew && frame.crew.guard) { const g = frame.crew.guard; ctx.save(); ctx.strokeStyle = C.gold; ctx.lineWidth = 3; ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.arc(g.x, g.y, 46, 0, Math.PI * 2); ctx.stroke(); ctx.restore(); }
+      if (frame.citizens) for (let i = 0; i < frame.citizens.length; i++) drawCitizen(frame.citizens[i], calm);
       if (frame.targets) for (let i = 0; i < frame.targets.length; i++) drawTarget(frame.targets[i], calm);
       processEvents(frame, calm);
       if (frame.enemies) {

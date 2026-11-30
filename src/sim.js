@@ -4,6 +4,7 @@ import { START_ABILITIES, COMBAT_BASICS, WEAPONS, WEAPON_ORDER, HURDLES, hasAbil
 import { COMBAT, createProps, stepProps, tryPickupProp, dropHeld, startThrow, throwContext, twoHandCue, carryScale, createEnemies, createTargets, spawnEnemy, startAttack, stepAttack, lungeStep, stepFinisher, resolveSwing, stepEnemies, regenStamina, tryDodge, stepDodge, updateGuard, updateAim, stepArrows, stepEnemyArrows } from './combat.js';
 import { createObjectives, updateObjectives, objectivesStatus, tickWaves, phaseSpawns } from './objectives.js';
 import { createStyle, feedStyle, tickStyle, rankResult } from './style.js';
+import { initCitizens, stepCitizens, drainCitizenEvents, citizenHashParts } from './citizens.js';
 
 export const TUNING = {
   maxSpeed: 200, maxReverse: 80, accel: 260, brakeForce: 420, coast: 120, drag: 0.25,
@@ -29,7 +30,7 @@ export function createRng(seed = 1) {
   return f;
 }
 
-export function createSim(world, { timerMode = 'standard', tuning = {}, abilities, weapon, seed = 1, rules, objectives, reduceMotion = false } = {}) {
+export function createSim(world, { timerMode = 'standard', tuning = {}, abilities, weapon, seed = 1, rules, objectives, reduceMotion = false, npcs = null } = {}) {
   const t = { ...TUNING, ...tuning };
   const sim = {
     world, t, status: 'playing', failReason: null, elapsed: 0, timerMode,
@@ -59,6 +60,7 @@ export function createSim(world, { timerMode = 'standard', tuning = {}, abilitie
     sim.pickups = world.pickups.map((k) => ({ ...k, taken: false }));
     sim.objectives = createObjectives(objectives ?? world.objectiveDefs, world.checkpoints.length);
     sim.style = createStyle(); sim.result = null; // the style meter and, once won, the end rank (src/style.js)
+    if (npcs && world.citizenDefs?.length) initCitizens(sim, npcs, createRng((seed ^ 0xC17) >>> 0)); // the bazaar's people: their own seeded stream, so levels without citizens play exactly as before
   }
   sim.timeLeft = limitFor(sim);
   return sim;
@@ -76,6 +78,9 @@ export function setTimerMode(sim, mode) {
   sim.timeLeft = limit == null ? null : Math.max(10, limit - sim.elapsed);
 }
 
+// Events queued by menu actions while the world was paused, drained for the HUD (and given to the renderer through sim.fx) before the next tick.
+export function flushCitizenEvents(sim) { const ev = drainCitizenEvents(sim); for (const e of ev) queueFx(sim, e); return ev; }
+
 export function setReduceMotion(sim, on) {
   sim.reduceMotion = !!on;
   if (on) { sim.hitstop = 0; sim.slow.left = 0; sim.slow.scale = 1; } // no hit-stop and no slow motion under reduced motion
@@ -87,6 +92,7 @@ const mergeActions = (a, b) => { const out = {}; for (const k of ACTION_KEYS) ou
 export function step(sim, dt, controls) {
   if (sim.status !== 'playing') return [];
   const events = [];
+  if (sim.citEvents?.length) { events.push(...drainCitizenEvents(sim)); for (const e of events) queueFx(sim, e); } // answers to menu choices made while the world was paused
   sim.elapsed += dt;
   let gdt = dt; let frozen = false;
   if (sim.rules2) {
@@ -112,7 +118,7 @@ function advance(sim, dt, controls, events) {
   sim.invuln = Math.max(0, sim.invuln - dt);
   if (sim.rules2) playerStep(sim, dt, controls, events);
   else if (sim.foot) walk(sim, dt, controls); else driveChariot(sim, dt, controls);
-  if (sim.rules2) { stepEnemies(sim, dt, events); stepArrows(sim, dt, events); stepEnemyArrows(sim, dt, events); stepProps(sim, dt, events); for (const t of sim.targets) t.flash = Math.max(0, t.flash - dt); }
+  if (sim.rules2) { stepEnemies(sim, dt, events); stepArrows(sim, dt, events); stepEnemyArrows(sim, dt, events); stepProps(sim, dt, events); stepCitizens(sim, dt, events); for (const t of sim.targets) t.flash = Math.max(0, t.flash - dt); }
   wallHits(sim, events);
   checkpoints(sim, events);
   if (sim.rules2) { events.push(...tickStyle(sim.style, dt), ...feedStyle(sim.style, events)); settleObjectives(sim, dt, events); }
@@ -223,11 +229,11 @@ function settleObjectives(sim, dt, events) {
   else if (st === 'failed') finish(sim, events, 'failed', 'seen');
 }
 
-const FX_TYPES = new Set(['hit-enemy', 'enemy-down', 'enemy-fell', 'hurt', 'vault', 'pickup', 'dodge', 'climb', 'shove-hit', 'parry', 'blocked', 'target-hit', 'shot', 'stagger', 'shield-block', 'shield-break', 'finisher', 'windup', 'enemy-swing', 'enemy-arrow', 'arrow-hit', 'call', 'phase', 'whiff', 'opened', 'retreat', 'wave-start', 'wave-clear', 'captain-down', 'swing', 'guard-break', 'prop-pickup', 'prop-drop', 'prop-throw', 'prop-break', 'prop-shatter', 'prop-land', 'disarm', 'enemy-rearm', 'enemy-pickup']);
-function queueFx(sim, e) {
+const FX_TYPES = new Set(['hit-enemy', 'enemy-down', 'enemy-fell', 'hurt', 'vault', 'pickup', 'dodge', 'climb', 'shove-hit', 'parry', 'blocked', 'target-hit', 'shot', 'stagger', 'shield-block', 'shield-break', 'finisher', 'windup', 'enemy-swing', 'enemy-arrow', 'arrow-hit', 'call', 'phase', 'whiff', 'opened', 'retreat', 'wave-start', 'wave-clear', 'captain-down', 'swing', 'guard-break', 'prop-pickup', 'prop-drop', 'prop-throw', 'prop-break', 'prop-shatter', 'prop-land', 'disarm', 'enemy-rearm', 'enemy-pickup', 'ally-windup', 'ally-swing', 'ally-hit', 'ally-whiff', 'ally-down', 'ally-join', 'ally-leave', 'ally-fetch', 'ally-drop', 'ally-distract', 'ally-spotted', 'ally-catchup', 'citizen-greet', 'citizen-say', 'citizen-trade', 'citizen-give', 'citizen-take', 'citizen-help', 'citizen-refuse', 'citizen-bark', 'crew-command', 'dharma']);
+export function queueFx(sim, e) {
   if (!FX_TYPES.has(e.type) || sim.fx.length >= 48) return;
   const c = sim.chariot;
-  sim.fx.push({ type: e.type, x: e.x ?? c.x, y: e.y ?? c.y, id: e.id, kind: e.kind, via: e.via, heavy: e.heavy, dir: e.dir, angle: e.angle, n: e.n, dur: e.dur });
+  sim.fx.push({ type: e.type, x: e.x ?? c.x, y: e.y ?? c.y, id: e.id, kind: e.kind, via: e.via, heavy: e.heavy, dir: e.dir, angle: e.angle, n: e.n, dur: e.dur, text: e.text, verb: e.verb, item: e.item, value: e.value });
 }
 
 // Foot player with rules 2: fists, staff, sword, bow, block and parry, roll, shove, finisher, crouch, vault, climb.
@@ -353,6 +359,7 @@ export function stateHash(sim) {
   for (const a of sim.arrows) if (a.active) parts.push('ar', f(a.x), f(a.y), a.dmg);
   for (const a of sim.eArrows) if (a.active) parts.push('ea', f(a.x), f(a.y));
   for (const t of sim.targets) parts.push(t.id, t.hits);
+  parts.push(...citizenHashParts(sim));
   for (const o of sim.objectives?.items ?? []) parts.push(o.id, o.state, o.progress, o.wave ?? '');
   let h = 2166136261;
   for (const ch of parts.join('|')) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619) >>> 0; }

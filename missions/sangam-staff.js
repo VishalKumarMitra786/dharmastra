@@ -13,6 +13,12 @@ export const layout = {
     { kind: 'stone', at: [3.5, 8.5] }, { kind: 'stone', at: [10.5, 6.5] }, { kind: 'clay-pot', at: [24.5, 5.5] }, { kind: 'clay-pot', at: [25.5, 8.5] },
     { kind: 'bench', at: [23.5, 10.5] }, { kind: 'crate', at: [21.5, 6.5] }, { kind: 'torch', at: [9.5, 2.5] },
   ],
+  // The bazaar's people (data/npcs/bazaar.json, tile units): talk, trade and help them, and ask some to walk the road beside you. Invented, Legend. Keys N (talk) and O (orders).
+  citizens: [
+    { npc: 'lamp_seller', at: [2.5, 3.5] }, { npc: 'fruit_seller', at: [6.5, 7.5], angle: Math.PI }, { npc: 'child', at: [2.5, 6.5] },
+    { npc: 'elder', at: [10.5, 8.5] }, { npc: 'farmer', at: [16.5, 2.5] }, { npc: 'porter', at: [17.5, 9.5] },
+    { npc: 'potter', at: [21.5, 2.5] }, { npc: 'harbour_guard', at: [27.5, 5.5], angle: Math.PI }, { npc: 'priest', at: [21.5, 9.5] },
+  ],
   startAngle: 0,
   timeLimit: 240,
   rows: [

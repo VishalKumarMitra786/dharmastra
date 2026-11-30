@@ -1,0 +1,208 @@
+{
+ "_meta": {
+  "schema_version": 1,
+  "about": "Citizens of the Pepper Road bazaar (Sangam age harbour road). Read by src/citizens.js. All names, lines and people are original.",
+  "rules": [
+   "Every in-game string is 80 characters or fewer, plain words. {name} is the player.",
+   "Every npc and every history note carries a label (History, Tradition or Invented) and a year or Legend.",
+   "No deity, ruler or epic figure is a citizen, a name or a joke.",
+   "Child, elder and priest never join a band and never fight."
+  ],
+  "labels": [
+   { "text": "Harbour markets traded pepper, lamps and grain in Tamilakam", "label": "History", "year": "c. 300 BCE to 300 CE (dates debated)" },
+   { "text": "Joined hands in greeting (namaste, vanakkam)", "label": "Tradition", "year": "Tradition, ancient (as reported)" },
+   { "text": "The nine people of this bazaar and their small needs", "label": "Invented", "year": "Legend" }
+  ],
+  "start": { "coins": 8 }
+ },
+ "ui": {
+  "talk": "Talk", "ask": "Ask", "trade": "Trade", "help": "Help", "give": "Give", "take": "Take", "greet": "Namaste", "recruit": "Join me", "dismiss": "Send home",
+  "back": "Back", "close": "Close", "orders": "Orders", "follow": "Follow", "hold": "Hold", "attack": "Attack", "fetch": "Fetch", "guard": "Guard", "distract": "Distract", "release": "Release all",
+  "prompt": "Talk: {who}", "coins": "Coins", "scared": "{who} is too scared to talk.", "nobody": "No one to order.", "noTarget": "No one to attack.", "nothing": "Nothing to fetch.",
+  "full": "Your band is full: four at most.", "cmd_follow": "Band follows.", "cmd_hold": "Band holds here.", "cmd_attack": "Band attacks.", "cmd_fetch": "Band fetches.", "cmd_guard": "Band guards this spot.",
+  "cmd_distract": "Band distracts the watch.", "cmd_release": "Band sent home.", "caught": "Spotted! The helper runs.", "poor": "Not enough coins.", "noitems": "You carry nothing to give.", "bought": "Bought {item}.",
+  "tiers": { "Radiant": "Radiant", "Bright": "Bright", "Steady": "Steady", "Dim": "Dim", "Shadowed": "Shadowed" },
+  "lamp": "Kind acts light your lamp. Harm makes it dim."
+ },
+ "items": {
+  "oil": { "name": "Oil" },
+  "lamp": { "name": "Lamp" },
+  "fruit": { "name": "Fruit" },
+  "water": { "name": "Water" }
+ },
+ "roles": {
+  "merchant": "Merchant", "farmer": "Farmer", "guard": "Harbour watch", "priest": "Priest", "child": "Child", "elder": "Elder", "porter": "Porter", "potter": "Potter"
+ },
+ "personalities": {
+  "friendly": { "trust": 3, "brave": 0.4 },
+  "shrewd": { "trust": 2, "brave": 0.3 },
+  "gruff": { "trust": 1, "brave": 0.7 },
+  "bold": { "trust": 2, "brave": 0.9 },
+  "kind": { "trust": 3, "brave": 0.2 },
+  "curious": { "trust": 3, "brave": 0.5 }
+ },
+ "npcs": {
+  "lamp_seller": {
+   "name": "Kayal", "role": "merchant", "personality": "shrewd", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "average", "skin": 3, "garment": "wrap", "headgear": "none" },
+   "joins": true, "fight": null, "trustNeed": 3,
+   "goods": [ { "id": "oil", "price": 2 }, { "id": "lamp", "price": 3 } ],
+   "need": "fruit", "stock": null,
+   "lines": {
+    "greet": ["Vanakkam, {name}. Lamps and oil, fair prices.", "Namaste. Mind the flame."],
+    "talk": ["Oil burns slow in cool air.", "A good lamp lasts a whole tide.", "Guards buy my oil. Raiders steal it."],
+    "ask": "The watch holds the scales. Walk round the shield.",
+    "ask2": "The beam by the camp is low. Duck.",
+    "thanks": "That helps. Thank you.", "helped": "Fruit! You remembered. I owe you.", "need": "I would love some fruit.",
+    "cold": "Not today.", "refuse": "I do not trade with you.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "A lamp needs a bearer. I will come.", "unsure": "I do not know you well enough yet.", "wage": "A day's wage first: three coins.",
+    "nojoin": "", "leave": "I will mind my stall again.", "scared": "Too close! Stay away!", "theft": "Thief! That is mine!", "nothing": "I have nothing for you.", "offer": "",
+    "poor": "Come back with more coins.", "bark": ["Lamps for the evening!", "Oil, clean oil!", "Light your way home!"], "barkWarm": ["Good to see you, {name}."], "barkCold": ["Keep your hands to yourself."]
+   }
+  },
+  "fruit_seller": {
+   "name": "Poovan", "role": "merchant", "personality": "friendly", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "sturdy", "skin": 4, "garment": "tunic", "headgear": "cloth" },
+   "joins": true, "fight": null, "trustNeed": 3,
+   "goods": [ { "id": "fruit", "price": 2 } ],
+   "need": "oil", "stock": null,
+   "lines": {
+    "greet": ["Namaste, friend. Sweet fruit today.", "Vanakkam! Try a plantain."],
+    "talk": ["The ripe ones go first.", "Fruit keeps a tired walker going.", "I sell fast before the tide."],
+    "ask": "A spearman paces the hill. He faces east.",
+    "ask2": "Stay low in the tall grass. He looks past it.",
+    "thanks": "Kind of you!", "helped": "Oil for my lamp! You are kind.", "need": "My lamp is dry. Some oil?",
+    "cold": "Hm.", "refuse": "No fruit for you.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "Why not? I carry well. Lead on.", "unsure": "Let us talk more first.", "wage": "Three coins for my lost day, please.",
+    "nojoin": "", "leave": "Back to my baskets, then.", "scared": "Run! Run!", "theft": "Thief! Stop!", "nothing": "Nothing spare today.", "offer": "",
+    "poor": "Not enough coins, friend.", "bark": ["Fruit, sweet fruit!", "Plantains, two a coin!", "Ripe and ready!"], "barkWarm": ["Hello again, {name}!"], "barkCold": ["I am watching you."]
+   }
+  },
+  "farmer": {
+   "name": "Selvan", "role": "farmer", "personality": "gruff", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "sturdy", "skin": 5, "garment": "short wrap", "headgear": "none" },
+   "joins": true, "fight": { "hp": 4, "damage": 1, "speed": 150 }, "trustNeed": 3,
+   "goods": [],
+   "need": "water", "stock": { "item": "fruit", "n": 1 },
+   "lines": {
+    "greet": ["Hm. Namaste.", "Morning."],
+    "talk": ["Rice does not wait for tides.", "Too many carts on this road.", "My back hurts. My hands do not."],
+    "ask": "Raiders come at dusk. They fear a firm voice.",
+    "ask2": "Strike when their blow is spent.",
+    "thanks": "Good of you.", "helped": "Water. Finally. You have my thanks.", "need": "I could drink some water.",
+    "cold": "Leave me be.", "refuse": "Go away.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "Fine. A farmer can swing a staff.", "unsure": "I do not follow strangers.", "wage": "Three coins for the lost day.",
+    "nojoin": "", "leave": "Back to the field.", "scared": "Get back!", "theft": "Thief!", "nothing": "Nothing to take.", "offer": "Take this. It is ripe.",
+    "poor": "", "bark": ["Mind the road.", "Hot day.", "Hm."], "barkWarm": ["Good to see you, {name}."], "barkCold": ["Keep walking."]
+   }
+  },
+  "harbour_guard": {
+   "name": "Mathi", "role": "guard", "personality": "bold", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "sturdy", "skin": 2, "garment": "belted wrap", "headgear": "cord" },
+   "joins": true, "fight": { "hp": 5, "damage": 2, "speed": 160 }, "trustNeed": 4,
+   "goods": [],
+   "need": "fruit", "stock": null,
+   "lines": {
+    "greet": ["Namaste. The road is watched.", "Steady, traveller."],
+    "talk": ["I keep the scales honest.", "Raiders test the watch at dusk.", "A calm walker is a safe walker."],
+    "ask": "The shield bearer guards the scales. Flank him.",
+    "ask2": "Draw the swordsman off. Then go round.",
+    "thanks": "Noted, and thanked.", "helped": "Fruit on watch. Welcome. Thank you.", "need": "A bit of fruit would help.",
+    "cold": "State your business.", "refuse": "Move along.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "The watch can spare me. Lead on.", "unsure": "I follow those I trust.", "wage": "Three coins for the post I leave.",
+    "nojoin": "", "leave": "Back to my post.", "scared": "Fall back!", "theft": "Stop, thief!", "nothing": "Nothing to take.", "offer": "",
+    "poor": "", "bark": ["Keep to the road.", "All quiet.", "Eyes open."], "barkWarm": ["Well met, {name}."], "barkCold": ["I have my eye on you."]
+   }
+  },
+  "priest": {
+   "name": "Thenmozhi", "role": "priest", "personality": "kind", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "slight", "skin": 3, "garment": "white wrap", "headgear": "none" },
+   "joins": false, "fight": null, "trustNeed": 99,
+   "goods": [],
+   "need": "oil", "stock": { "item": "lamp", "n": 1 },
+   "lines": {
+    "greet": ["Namaste, traveller. Peace on your road.", "Vanakkam. May your steps be light."],
+    "talk": ["A small lamp is still a lamp.", "Kindness costs little.", "The road teaches those who listen."],
+    "ask": "The harbour is quiet if you are.",
+    "ask2": "Calm hands carry the sacks furthest.",
+    "thanks": "A blessing on your road.", "helped": "Oil for the lamps. Blessings on you.", "need": "The steps need oil for the lamps.",
+    "cold": "I will pray for you.", "refuse": "I cannot help you today.", "forgive": "Forgiven. Walk gently.",
+    "join": "", "unsure": "", "wage": "",
+    "nojoin": "My place is these steps. Walk well.", "leave": "", "scared": "Please, stay safe!", "theft": "That is not your way.", "nothing": "I have nothing to spare.", "offer": "Take this lamp. Keep it lit.",
+    "poor": "", "bark": ["Peace on the road.", "Light a lamp for the evening.", "Walk gently."], "barkWarm": ["Peace be with you, {name}."], "barkCold": ["That is not your way."]
+   }
+  },
+  "child": {
+   "name": "Kuyil", "role": "child", "personality": "curious", "label": "Invented", "year": "Legend",
+   "look": { "age": "child", "build": "slight", "skin": 4, "garment": "short tunic", "headgear": "none" },
+   "joins": false, "fight": null, "trustNeed": 99,
+   "goods": [],
+   "need": "fruit", "stock": null,
+   "lines": {
+    "greet": ["Namaste! You have a funny staff!", "Hello! Are you a traveller?"],
+    "talk": ["I saw a crab as big as a pot!", "The boats smell of salt.", "I can climb the whole wall!"],
+    "ask": "The grumpy shield man never moves.",
+    "ask2": "I saw the spearman yawn. Twice!",
+    "thanks": "Thank you!", "helped": "Fruit! You are my friend.", "need": "I am so hungry. Fruit?",
+    "cold": "Mama says do not talk to you.", "refuse": "No!", "forgive": "Okay. Friends.",
+    "join": "", "unsure": "", "wage": "",
+    "nojoin": "I am too small. I will wave!", "leave": "", "scared": "Waaah!", "theft": "That is not your way.", "nothing": "I have nothing.", "offer": "",
+    "poor": "", "bark": ["Catch me!", "Look, a crab!", "La la la."], "barkWarm": ["Hello, {name}!"], "barkCold": ["Mama said stay away."]
+   }
+  },
+  "elder": {
+   "name": "Arivu", "role": "elder", "personality": "kind", "label": "Invented", "year": "Legend",
+   "look": { "age": "elder", "build": "slight", "skin": 5, "garment": "long wrap", "headgear": "cloth" },
+   "joins": false, "fight": null, "trustNeed": 99,
+   "goods": [],
+   "need": "water", "stock": null,
+   "lines": {
+    "greet": ["Namaste, child. Walk slowly.", "Vanakkam. Sit, if you like."],
+    "talk": ["I watched this harbour grow.", "Hurry spills the water.", "Every road ends at a tide."],
+    "ask": "Take the high road if the low one looks bad.",
+    "ask2": "A guard who stares at you has not seen you yet.",
+    "thanks": "Bless you, young one.", "helped": "Water. My throat thanks you.", "need": "Water would be kind.",
+    "cold": "Hm. We shall see.", "refuse": "Not today.", "forgive": "Forgiven. The young learn.",
+    "join": "", "unsure": "", "wage": "",
+    "nojoin": "My walking days are done. Go well.", "leave": "", "scared": "Oh! Help!", "theft": "That is not your way.", "nothing": "I have nothing.", "offer": "",
+    "poor": "", "bark": ["Mind your step.", "A fine day, is it not?", "Hmm, hmm."], "barkWarm": ["Come, sit, {name}."], "barkCold": ["The young forget manners."]
+   }
+  },
+  "porter": {
+   "name": "Anbu", "role": "porter", "personality": "gruff", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "sturdy", "skin": 6, "garment": "short wrap", "headgear": "cloth" },
+   "joins": true, "fight": { "hp": 4, "damage": 1, "speed": 150 }, "trustNeed": 3,
+   "goods": [ { "id": "water", "price": 1 } ],
+   "need": "fruit", "stock": null,
+   "lines": {
+    "greet": ["Namaste. Water, one coin.", "Hm. Mind the sacks."],
+    "talk": ["Sacks get heavier by evening.", "I carry. Others argue.", "The harbour pays by the load."],
+    "ask": "A pot or a stone thrown draws any guard.",
+    "ask2": "Grab a pole. It reaches further than a fist.",
+    "thanks": "Fair.", "helped": "Fruit. Good. You are all right.", "need": "I would take some fruit.",
+    "cold": "Out of my way.", "refuse": "No water for you.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "I can carry and I can fight. Go.", "unsure": "Prove yourself first.", "wage": "Three coins and I come.",
+    "nojoin": "", "leave": "Back to the loads.", "scared": "Back off!", "theft": "Thief!", "nothing": "Nothing to take.", "offer": "",
+    "poor": "Not enough coins.", "bark": ["Make way!", "Heavy load!", "Water here."], "barkWarm": ["Well met, {name}."], "barkCold": ["Do not touch my load."]
+   }
+  },
+  "potter": {
+   "name": "Oviya", "role": "potter", "personality": "friendly", "label": "Invented", "year": "Legend",
+   "look": { "age": "adult", "build": "average", "skin": 2, "garment": "wrap", "headgear": "none" },
+   "joins": true, "fight": null, "trustNeed": 3,
+   "goods": [],
+   "need": "water", "stock": null,
+   "lines": {
+    "greet": ["Namaste! Mind the pots.", "Vanakkam. Look, do not drop."],
+    "talk": ["Clay remembers every hand.", "A cracked pot still holds grain.", "Pots break. People mend."],
+    "ask": "Pots thrown far make a loud, good distraction.",
+    "ask2": "Raiders hate a noise they cannot place.",
+    "thanks": "Lovely, thank you.", "helped": "Water for the clay! Thank you.", "need": "My clay is dry. Water?",
+    "cold": "Please go.", "refuse": "No pots for you.", "forgive": "Hm. Forgiven. Be gentler.",
+    "join": "I can fetch and carry. Let us go.", "unsure": "I barely know you.", "wage": "Three coins for the kiln time.",
+    "nojoin": "", "leave": "To my kiln again.", "scared": "Pots! My pots!", "theft": "Thief!", "nothing": "Nothing spare.", "offer": "",
+    "poor": "", "bark": ["Fine pots here!", "Careful, careful.", "Clay, fired true."], "barkWarm": ["Lovely to see you, {name}."], "barkCold": ["Do not touch my pots."]
+   }
+  }
+ }
+}

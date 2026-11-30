@@ -71,6 +71,7 @@ export function planClips(o, c, has, CL) {
   if (st === 'call') return one('captain_call', t);
   if (['pickup', 'throw', 'drop', 'give', 'take', 'namaste', 'nod', 'turnL', 'turnR'].includes(st)) { const nm = { turnL: 'turn_L', turnR: 'turn_R', throw: c.underhand ? 'throw_under' : 'throw_over' }[st] || st; return one(nm, t); }
   if (st === 'push') return one('push_crate', t * 0.9 + (c.cycle || 0) * 0);
+  if (st === 'crowd') { const pick = ['crowd_a', 'crowd_b', 'crowd_c'][Math.floor((c.variant ?? c.seed ?? 0) * 7) % 3]; return ok(pick) ? { layers: [L(pick, t + (c.seed || 0) * 3)], full: true } : null; }
   if (st === 'talk') { const pick = ['talk_a', 'talk_b', 'talk_c'][Math.floor((c.seed || 0) * 7) % 3]; return ok(pick) ? { layers: [L(pick, time + (c.seed || 0) * 3)], full: true } : null; }
   // ---- locomotion ----
   if (!['idle', 'crouch', 'alert', 'search'].includes(st)) return null;
@@ -79,17 +80,24 @@ export function planClips(o, c, has, CL) {
   const baseIdle = crouch ? 'crouch_idle' : (c.listen && ok('idle_listen') ? 'idle_listen' : 'idle');
   const layers = [L(baseIdle, time)];
   if (crouch) { if (ok('crouch_walk')) layers.push(L('crouch_walk', ph('crouch_walk'), smooth(sp / 0.3))); return { layers, loco: true }; }
-  const wW = smooth((v - 0.15) / 0.55); if (wW > 0) layers.push(L('walk', ph('walk'), wW));
-  if (v > 1.4 && ok('jog')) layers.push(L('jog', ph('jog'), smooth((v - 1.4) / 1.4)));
-  if (v > 2.8 && ok('sprint')) layers.push(L('sprint', ph('sprint'), smooth((v - 2.8) / 1.2)));
+  const wW = smooth((v - 0.05) / 0.35); if (wW > 0) layers.push(L('walk', ph('walk'), wW));
+  if (v > 1.9 && ok('jog')) layers.push(L('jog', ph('jog'), smooth((v - 1.9) / 0.5)));
+  if (v > 3.4 && ok('sprint')) layers.push(L('sprint', ph('sprint'), smooth((v - 3.4) / 0.5)));
   // start and stop: a short transition clip on top of the base blend
   if (ok('start_walk') && ok('stop_walk')) {
     if (mem.mode === 'idle' && sp > 0.12 && v < 2.0) { mem.mode = 'start'; mem.mt = 0; }
     else if (mem.mode === 'loco' && sp < 0.05 && mem.pv > 1.0) { mem.mode = 'stop'; mem.mt = 0; }
     else if (mem.mode === 'stop' && sp > 0.12) { mem.mode = 'loco'; } else if (mem.mode === 'loco' && sp < 0.05) mem.mode = 'idle'; else if (mem.mode === 'idle' && sp > 0.4) mem.mode = 'loco';
     mem.pv = v; mem.mt += dt;
-    if (mem.mode === 'start') { const cl = CL.get('start_walk'); if (mem.mt > cl.dur || sp < 0.05) mem.mode = sp < 0.05 ? 'idle' : 'loco'; else layers.push(L('start_walk', mem.mt, 1 - smooth((mem.mt - cl.dur * 0.7) / (cl.dur * 0.3)))); }
-    if (mem.mode === 'stop') { const cl = CL.get('stop_walk'); if (mem.mt > cl.dur) mem.mode = 'idle'; else layers.push(L('stop_walk', mem.mt, 1 - smooth((mem.mt - cl.dur * 0.75) / (cl.dur * 0.25)))); }
+    if (mem.mode === 'start') { const cl = CL.get('start_walk'); if (mem.mt > cl.dur || sp < 0.05) mem.mode = sp < 0.05 ? 'idle' : 'loco'; else layers.push(L('start_walk', mem.mt, smooth(mem.mt / 0.15) * (1 - smooth((mem.mt - cl.dur * 0.7) / (cl.dur * 0.3))))); }
+    if (mem.mode === 'stop') { const cl = CL.get('stop_walk'); if (mem.mt > cl.dur) mem.mode = 'idle'; else layers.push(L('stop_walk', mem.mt, smooth(mem.mt / 0.15) * (1 - smooth((mem.mt - cl.dur * 0.75) / (cl.dur * 0.25))))); }
+  }
+  // turning on the spot: the feet step round (turn_L / turn_R, 0.75 s) when the heading changes fast while standing
+  if (ok('turn_L') && ok('turn_R')) {
+    if (mem.turn === undefined) { mem.turn = null; mem.tt = 0; }
+    const tr = c.turnRate || 0;
+    if (!mem.turn && v < 0.25 && Math.abs(tr) > 1.6 && mem.mode === 'idle') { mem.turn = tr > 0 ? 'turn_L' : 'turn_R'; mem.tt = 0; }
+    if (mem.turn) { const cl = CL.get(mem.turn); mem.tt += dt; if (mem.tt > cl.dur || v > 0.5) mem.turn = null; else layers.push(L(mem.turn, mem.tt, smooth(mem.tt / 0.12) * (1 - smooth((mem.tt - cl.dur * 0.75) / (cl.dur * 0.25))))); }
   }
   return { layers, loco: true, carryArms: true };
 }

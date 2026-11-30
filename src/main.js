@@ -70,6 +70,7 @@ async function boot() {
   ]);
   const raw = structuredClone(mission); // scripts say {name}; the chosen traveller's name is filled in below
   const world = parseLayout(layout);
+  const npcs = world.citizenDefs.length ? await fetch('data/npcs/bazaar.json').then((r) => (r.ok ? r.json() : null)).catch(() => null) : null; // the bazaar's people; a level without citizens loads nothing
   if (world.checkpoints.length !== mission.objectives.length) {
     throw new Error(`The map has ${world.checkpoints.length} checkpoints but the mission has ${mission.objectives.length} objectives.`);
   }
@@ -108,7 +109,7 @@ async function boot() {
     $('game').dataset.autorun = settings.autoDrive ? '1' : '0';
     input.state.buttonMode = settings.buttonControls; input.state.side = settings.side;
   };
-  game = createGame({ mission, world, renderer: renderer2d, input, hud, screens, audio, settings, onSettings: applyVisualSettings, dev: DEV });
+  game = createGame({ mission, world, npcs, renderer: renderer2d, input, hud, screens, audio, settings, onSettings: applyVisualSettings, dev: DEV });
 
   const resize = () => {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
