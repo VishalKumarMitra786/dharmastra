@@ -76,3 +76,11 @@ Worst three flaws found, then fixed or reported:
 3. Arms were 17-20% short. build-hero.mjs now stretches the shoulder-to-wrist span by ARM_K = 1.2 (hand rigid), bones and mesh together, bone names and hierarchy unchanged: shoulder to wrist 0.416 m to 0.500 m. hero.glb is 77 KB gz. The animator must rebuild the clips (tools/blender/anim/build.py) and re-tune two-handed grips.
 Also: pack heads are capped (High 8, Medium 3, hero and bosses always); far (lod >= 2) humans fall back to the base head, near ones take a free slot. src/test/highpack.mjs covers pack-load failure and the cap/LOD swap.
 Not done this round: sandals, new hand mesh, Blender turban/kurta/dhoti fold maps, 14-identity sheet.
+
+## Character artist round 6 (proportions, CEO phone shot from behind)
+Shots: prototypes/gfx-shots/out/char-back-390x844.png (game camera, Medium, software GL), char-side.png and char-front-face.png and char-back-studio.png and char-crowd-back.png (engine human kit in studio.mjs, same assets). Old shots for comparison are in the CEO's phone capture.
+Worst three flaws found, then fixed:
+1. Hips and rear far too wide from behind. Cause: the Blender kurta and dhoti were fitted to radial tables that were noisy and to the A-pose legs (feet 44 cm apart), plus a 9 cm hem flare, a sash shelf and a hip floor on the skirt depth, so the hem was 1.2 times the shoulders. Now: smooth envelopes fitted to the idle-posed body and un-posed, 2 to 3 cm ease, no flare; hem 0.42 m against shoulders and sleeves 0.43 m, sash 7 to 11 mm proud, dhoti always inside the kurta.
+2. Shoulder wings and bare trapezius gaps between kurta and sleeves (ring rows at constant height). Rows now follow the shoulder slope; sleeve cap lowered; forearm tube tapered into the upper arm.
+3. Face atlas projected onto the back of the neck (lips and a nose on the nape): planar face map now only above the chin. Neck group extended 4.4 mm up so the side of the neck has no seam; thighs always drawn so a stride does not show an open tube.
+Open: one small hole at the nape under the hair; pale wisps at the front hairline in backlight; sleeves are still boxy tubes; no male and female body difference beyond a 15 per cent shoulder broadening; cloth normal map not re-baked (UV layout unchanged); clips not re-checked beyond idle and walk stills.

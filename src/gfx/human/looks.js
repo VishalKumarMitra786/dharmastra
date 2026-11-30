@@ -59,7 +59,7 @@ export function shellsFor(L) {
   if (L.tunic) { shells.push('tunic'); groups.delete('torso'); }
     if (L.sash) shells.push('sash');
   if (L.cuirass) { shells.push('cuirass'); groups.delete('torso'); }
-  if (L.dhoti === 'short') { shells.push('dhoti'); groups.delete('thigh'); } else if (L.dhoti === 'long') { shells.push('dhotiLong'); groups.delete('thigh'); }
+  if (L.dhoti === 'short') shells.push('dhoti'); else if (L.dhoti === 'long') shells.push('dhotiLong'); // the thighs stay: when a stride parts the skirt the leg must be solid, not an open tube
   if (L.shoes) shells.push('shoes'); // sandals: the bare feet stay
   if (L.headgear.type === 'turban') shells.push('turban'); else if (L.headgear.type === 'cap') shells.push('cap');
   void drop; return { shells, groups: [...groups] };

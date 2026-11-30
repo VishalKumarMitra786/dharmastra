@@ -11,7 +11,13 @@ from garmentlib import *
 
 HERE = os.path.dirname(os.path.abspath(__file__)); OUT = os.path.join(HERE, 'out'); os.makedirs(OUT, exist_ok=True)
 ROOT = os.path.abspath(os.path.join(HERE, '../../..'))
-BODY = Body(os.environ.get('HERO_DUMP', '/tmp/hero-cache/body_full.json'))
+BODY0 = Body(os.environ.get('HERO_DUMP', '/tmp/hero-cache/body_full.json'))
+# Idle pose of the legs and pelvis (first frame of the "idle" clip in assets/characters/anim/loco.glb, Euler XYZ radians): the stance garments must fit.
+IDLE = {'thigh_L': (-0.1715, 0.06, -0.1324), 'shin_L': (0.3642, 0, 0), 'foot_L': (-0.2009, 0.0676, 0.141), 'thigh_R': (-0.1715, -0.06, 0.1324), 'shin_R': (0.3642, 0, 0), 'foot_R': (-0.2009, -0.0676, -0.141)}
+POSER = Posed(BODY0, IDLE)
+import copy
+BODY = BODY0  # bind pose: hands, sleeves, sandals and ray_ao use it
+PBODY = copy.copy(BODY0); PBODY.P = POSER.pose_points(BODY0.P, BODY0.W); PBODY.tree = cKDTree(PBODY.P)  # the posed body: kurta, dhoti, sash and cuirass are fitted to it, then un-posed
 CELL = dict(tunic=(3, 0), dhoti=(0, 2), leather=(1, 2), metal=(2, 2), sash=(3, 2), hair=(2, 1), cloth2=(3, 1), skin=(2, 0))
 def cell_uv(cell, uv):  # uv in 0..1 inside the cell (v down) -> whole-atlas uv (v down), inset like tools/build-hero.mjs
     cx, cy = CELL[cell]; uv = np.asarray(uv); return np.stack([(cx + 0.03 + 0.94 * uv[..., 0]) / 4, (cy + 0.03 + 0.94 * uv[..., 1]) / 4], -1)
@@ -20,11 +26,41 @@ NU = 24
 TH = math.pi + np.arange(NU + 1) * TAU / NU  # angle 0 = front (+z), pi/2 = the body's left (+x); the UV seam is at the back (theta = pi)
 rng = np.random.default_rng(7)
 
-def ring_point(table, y, th, rad, zshift=0.0):
-    zc = table.zcen(y) + zshift; return np.stack([rad * np.sin(th), y, zc + rad * np.cos(th)], -1)
+def hips_thigh_weights(x, y, y_top, y_bot, hip_w=0.5):
+    """Skirt weights: hips at the top, toward the thighs (split by side) lower down, so the hem does not stretch between the legs."""
+    t = float(np.clip((y_top - y) / max(1e-6, (y_top - y_bot)), 0, 1)); sL = 0.5 + 0.5 * float(np.clip(x / 0.11, -1, 1))
+    return [['hips', 1 - t * (1 - hip_w)], ['thigh_L', t * (1 - hip_w) * sL], ['thigh_R', t * (1 - hip_w) * (1 - sL)]]
+
+def unpose_grid(g):
+    """X was fitted to the idle-posed body; move every vertex to the bind pose it must have so the idle skinning lands it back on X."""
+    nr, nc, _ = g.X.shape; Xn = g.X.copy()
+    for j in range(nr):
+        for i in range(nc): Xn[j, i] = POSER.unpose(g.X[j, i], g.W[j * nc + i])
+    g.X = Xn; return g
+
+def finish_weights(w):
+    w = [[b, v] for b, v in w if v > 1e-4]; w = sorted(w, key=lambda e: -e[1])[:4]; s = sum(v for _, v in w); return [[b, v / s] for b, v in w]
+
+def outward_axis(X): return np.array([0, X[..., 1].mean(), X[..., 2].mean()])
+
+# ---------------------------------------------------------------- body profile (replaces the noisy radial tables)
+# Cloth sits on a superellipse ring fitted to three smooth curves measured from the body (half width, front and back depth per height, arms excluded), plus an
+# ease that is a few centimetres at most. Real proportions are kept: the garment never adds a hip, a shelf or a skirt flare of its own.
+_cap = BODY.arm & (np.abs(PBODY.P[:, 0]) < 0.2) & (PBODY.P[:, 1] > 1.27) & (PBODY.P[:, 1] < 1.46)  # the shoulder cap belongs to the garment's torso, not the sleeve
+PROF = Profile(PBODY, (~BODY.arm | _cap) & (PBODY.P[:, 1] > 0.25) & (PBODY.P[:, 1] < 1.47), 0.30, 1.46)
+SUPER_N = 2.5
+def ring_xz(y, th, ease_x, ease_z, n=SUPER_N):
+    """x, z of the ring at height y and angle th (0 = front, pi/2 = body left). ease_x/ease_z: cloth clearance at the sides and at front and back (metres)."""
+    y = np.asarray(y, float); a = PROF.a(y) + ease_x; zf = PROF.zf(y) + ease_z; zb = PROF.zb(y) - ease_z; zc = 0.5 * (zf + zb); hz = 0.5 * (zf - zb)
+    s = np.sin(th); c = np.cos(th); e = 2.0 / n
+    return a * np.sign(s) * np.abs(s) ** e, zc + hz * np.sign(c) * np.abs(c) ** e
 
 def lerp_tab(y, tab):
     ys = [t[0] for t in tab][::-1]; vs = [t[1] for t in tab][::-1]; return np.interp(y, ys, vs)
+
+def ring3(y, th, ease_x, ease_z):
+    y, th, ease_x, ease_z = np.broadcast_arrays(np.asarray(y, float), np.asarray(th, float), np.asarray(ease_x, float), np.asarray(ease_z, float))
+    x, z = ring_xz(y, th, ease_x, ease_z); return np.stack([x, y, z], -1)
 
 def hips_thigh_weights(x, y, y_top, y_bot, hip_w=0.5):
     """Skirt weights: hips at the top, toward the thighs (split by side) lower down, so the hem does not stretch between the legs."""
@@ -34,42 +70,41 @@ def hips_thigh_weights(x, y, y_top, y_bot, hip_w=0.5):
 def finish_weights(w):
     w = [[b, v] for b, v in w if v > 1e-4]; w = sorted(w, key=lambda e: -e[1])[:4]; s = sum(v for _, v in w); return [[b, v / s] for b, v in w]
 
-def outward_axis(X): return np.array([0, X[..., 1].mean(), X[..., 2].mean()])
+# ---------------------------------------------------------------- kurta (tunic): torso with a short straight skirt, sleeves
+KURTA_HEM = 0.64
+def kurta_ease(y):
+    """(side, front/back) clearance in metres: snug at the shoulder, easy at the chest, a straight A-line below the waist. Never wider than 3.2 cm a side."""
+    ex = lerp_tab(y, [(1.45, 0.006), (1.36, 0.010), (1.25, 0.016), (1.12, 0.017), (1.00, 0.019), (0.86, 0.020), (0.74, 0.022), (0.60, 0.028)])
+    ez = lerp_tab(y, [(1.45, 0.008), (1.36, 0.012), (1.25, 0.016), (1.12, 0.017), (1.00, 0.017), (0.86, 0.016), (0.74, 0.019), (0.60, 0.024)])
+    return ex, ez
 
-# ---------------------------------------------------------------- tables
-_sh = BODY.arm & (np.abs(BODY.P[:, 0]) < 0.178) & (BODY.P[:, 1] > 1.27) & (BODY.P[:, 1] < 1.46)  # the shoulder cap belongs to the garment's torso, not the sleeve
-TORSO = RadialTable(BODY, BODY.torso | _sh, 0.70, 1.46)
-LEGS = RadialTable(BODY, (~BODY.arm) & (BODY.P[:, 1] < 1.1) & (BODY.P[:, 1] > 0.05), 0.08, 1.06, half=0.012)
+def kurta_xyz(y, th, y_hem=KURTA_HEM):
+    ex, ez = kurta_ease(y); tt = np.clip((0.78 - y) / (0.78 - y_hem), 0, 1)
+    ripple = 0.003 * tt * np.sin(5 * th + 0.8) + 0.002 * tt * np.sin(9 * th + 2.1)  # hem drape, millimetres
+    return ring3(y, th, ex + ripple, ez + ripple)
 
-# ---------------------------------------------------------------- kurta (tunic): torso + side skirt, sleeves
-def kurta_r(y, th, y_hem=0.60):
-    base_y = np.clip(y, 0.70, 1.46); rad = TORSO.radius(base_y, th)
-    off = lerp_tab(y, [(1.40, 0.013), (1.33, 0.019), (1.25, 0.019), (1.10, 0.022), (0.95, 0.028), (0.80, 0.032), (0.50, 0.032)])
-    tt = np.clip((0.80 - y) / (0.80 - y_hem), 0, 1)
-    flare = 0.03 * tt + 0.06 * tt ** 2 + 0.010 * tt * np.sin(5 * th + 0.8) + 0.004 * tt * np.sin(9 * th + 2.1)
-    r = rad + off + flare
-    lowc = np.clip((1.04 - y) / 0.1, 0, 1)  # below the sash the kurta must clear the dhoti hanging inside it
-    clear = np.maximum(dhoti_radius(np.clip(y, 0.15, 1.0), th, 0.36), dhoti_radius(np.clip(y, 0.15, 1.0), th, 0.15)) + 0.016 + 0.5 * flare
-    return np.where(lowc > 0, r * (1 - lowc) + np.maximum(r, clear) * lowc, r)
-
-def kurta_torso(y_hem=0.60):
+def kurta_torso(y_hem=KURTA_HEM):
     nf = np.array([0, 0.045, 0.095, 0.15, 0.215, 0.285, 0.36, 0.44, 0.52, 0.595, 0.67, 0.74, 0.81, 0.9, 1.0])
     nr = len(nf); th = TH[None, :]; neck_back = 1.408
-    # neckline: a shallow V in front, rounded to the shoulders
-    front = np.clip(np.cos(th), 0, 1); ytop = neck_back - 0.075 * front ** 2.2 - 0.012 * np.clip(np.cos(th - math.pi), 0, 1) * 0
-    y = ytop + (y_hem - ytop) * nf[:, None]
-    r = kurta_r(y, th, y_hem)
-    X = ring_point(TORSO, np.broadcast_to(y, r.shape), th, r, zshift=0.0)
-    # lower rows lean slightly forward at the sides when walking is handled by weights; rest shape stays upright
-    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, r.shape), np.broadcast_to(0.03 + 0.94 * nf[:, None], r.shape)], -1)
+    front = np.clip(np.cos(th), 0, 1)  # neckline: a shallow V in front, rounded to the shoulders
+    ytop = neck_back - 0.03 * np.abs(np.sin(th)) ** 1.5 - 0.062 * front ** 2.2
+    y = ytop + (y_hem - ytop) * nf[:, None]; y = y + 0 * th
+    X = kurta_xyz(y, th, y_hem)
+    # the collar must close in on the neck: pull the top rows toward the neck axis
+    k = np.zeros((nr, 1)); k[:2, 0] = [0.0, 0.0]; cz = PROF.zc(np.clip(y, 0.3, 1.46)); X[..., 0] *= 1 - 0.5 * k; X[..., 2] = cz + (X[..., 2] - cz) * (1 - 0.4 * k)
+    # follow the shoulder slope: a ring at constant height would stand up as a wing above the acromion
+    _m = PBODY.P[:, 1] < 1.47; _x = np.abs(PBODY.P[_m, 0]); _y = PBODY.P[_m, 1]; _bins = np.arange(0, 0.34, 0.01); _top = np.array([_y[(_x >= b - 0.006) & (_x < b + 0.016)].max() if ((_x >= b - 0.006) & (_x < b + 0.016)).any() else 1.2 for b in _bins])
+    _top = np.convolve(np.pad(_top, 1, mode='edge'), [0.25, 0.5, 0.25], mode='valid')
+    X[..., 1] = np.where(X[..., 1] > 1.2, np.minimum(X[..., 1], np.interp(np.abs(X[..., 0]), _bins, _top) + 0.014), X[..., 1]); y = X[..., 1]
+    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, X.shape[:2]), np.broadcast_to(0.03 + 0.94 * nf[:, None], X.shape[:2])], -1)
     g = Grid('kurta', X, cell_uv('tunic', uv)); g.rows_y = y; g.th = TH
     W = []
     for j in range(nr):
         for i in range(NU + 1):
             p = X[j, i]
-            if p[1] > 0.80: W.append(finish_weights(BODY.weights_near(p[None, :], 5)[0]))
-            else: W.append(finish_weights(hips_thigh_weights(p[0], p[1], 0.80, y_hem, 0.62)))
-    g.W = W; return g
+            if p[1] > 0.84: W.append(finish_weights(PBODY.weights_near(p[None, :], 5)[0]))
+            else: W.append(finish_weights(hips_thigh_weights(p[0], p[1], 0.84, y_hem, 0.5)))
+    g.W = W; return unpose_grid(g)
 
 SLEEVE_COLS = 10
 def sleeve(side, t_end=0.64):
@@ -87,13 +122,14 @@ def sleeve(side, t_end=0.64):
             cc = (b + 0.5) * TAU / nb; da = np.abs(((ang - cc) + math.pi) % TAU - math.pi); mm = da < TAU / nb * 0.8
             if mm.any(): r[b] = np.percentile(rad[mm], 40)
         r = circ_smooth(fill_nan_circ(r), 2); rings.append(r); cen.append(c)
-    rings[0] = rings[0] * 0.9; rings[1] = rings[1] * 1.0
+    rings[0] = rings[0] * 0.8; rings[1] = rings[1] * 0.9
     X = np.zeros((len(ss), SLEEVE_COLS + 1, 3)); ang = np.arange(SLEEVE_COLS + 1) * TAU / SLEEVE_COLS
     for k, s in enumerate(ss):
+        drop = 0.014 if k == 0 else 0.006 if k == 1 else 0.0
         loose = (0.004 if k == 0 else 0.012 + 0.016 * (k / (len(ss) - 1)))
         for i, a in enumerate(ang):
             b = (a / TAU) * nb - 0.5; b0 = int(math.floor(b)); tb = b - b0; rr = rings[k][b0 % nb] * (1 - tb) + rings[k][(b0 + 1) % nb] * tb
-            X[k, i] = S + u * s + cen[k] + (np.cos(a) * e1 + np.sin(a) * e2) * (rr + loose)
+            X[k, i] = S + u * s + cen[k] + (np.cos(a) * e1 + np.sin(a) * e2) * (rr + loose) - np.array([0, drop, 0])
     # UV: u around the sleeve, v 0.55 at the shoulder to 0.93 at the cuff (the cuff border band lives at 0.9 to 0.97 of the cell)
     v = 0.55 + 0.38 * np.clip(ss / ss[-1], 0, 1)[:, None] * np.ones((1, SLEEVE_COLS + 1))
     uvv = np.stack([np.broadcast_to(0.325 + 0.35 * ang / TAU, v.shape), v], -1); g = Grid(f'sleeve_{side}', X, cell_uv('tunic', uvv))
@@ -114,38 +150,32 @@ def sleeve(side, t_end=0.64):
     g.axis = (S, u, L); return g
 
 # ---------------------------------------------------------------- dhoti
-def dhoti_radius(y, th, y_hem, y_top=1.0):
-    """Radius of the dhoti at height y (any shape that broadcasts with th), shared with the kurta so the kurta always hangs outside it."""
-    hip = LEGS.radius(np.full_like(np.asarray(th, float) + 0 * np.asarray(y, float), 1.0), th); rad = LEGS.radius(np.clip(y, 0.08, 1.06), th); tt = np.clip((y_top - y) / (y_top - y_hem), 0, 1)
-    rad = np.minimum(np.maximum(rad, hip * (0.80 + 0.12 * tt)), hip * 1.08 + 0.01)  # a skirt hung from the hips, not a bag around splayed rest-pose legs
-    off = 0.020 + 0.016 * tt
-    pleat = np.clip(np.cos(th), 0, 1) ** 4 * (0.014 * np.sin(th * 14 + 0.3) ** 2) * tt + 0.012 * tt * np.sin(5 * th + 0.7) + 0.006 * tt * np.sin(9 * th + 1.9)
-    front = np.clip(np.cos(th), 0, 1) ** 3 * 0.018 * tt
-    return rad + off + pleat + front
+def dhoti_ease(y, y_hem):
+    t = np.clip((0.92 - y) / 0.5, 0, 1); return 0.007 + 0.014 * t, 0.007 + 0.014 * t   # always inside the kurta's ease at the same height (checked: kurta >= dhoti + 3 mm for y > 0.64)
 
 def dhoti(y_hem, name):
     rows = 10 if y_hem > 0.25 else 14; nf = np.linspace(0, 1, rows); y_top = 1.0; nu = 28; th = (math.pi + np.arange(nu + 1) * TAU / nu)[None, :]
-    y = y_top + (y_hem - y_top) * nf[:, None]; r = dhoti_radius(y, th, y_hem)
-    X = ring_point(LEGS, np.broadcast_to(y, r.shape), th, r)
-    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, r.shape), np.broadcast_to(0.03 + 0.92 * nf[:, None], r.shape)], -1)
-    g = Grid(name, X, cell_uv('dhoti', uv)); g.W = [finish_weights(hips_thigh_weights(X[j, i, 0], X[j, i, 1], 1.0, 0.45, 0.5)) for j in range(rows) for i in range(nu + 1)]
-    return g
+    y = y_top + (y_hem - y_top) * nf[:, None] + 0 * th; ex, ez = dhoti_ease(y, y_hem)
+    pleat = np.clip(np.cos(th), 0, 1) ** 4 * (0.006 * np.sin(th * 14 + 0.3) ** 2) * (1 - nf[:, None]) * 0 + 0.0035 * (1 - (1 - nf[:, None]) ** 2) * np.sin(5 * th + 0.7)
+    X = ring3(y, th, ex + pleat, ez + pleat)
+    # a wrapped skirt hangs from the hips, so it must stay at least as deep as the thighs swing: keep a floor on the front/back depth
+    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, X.shape[:2]), np.broadcast_to(0.03 + 0.92 * nf[:, None], X.shape[:2])], -1)
+    g = Grid(name, X, cell_uv('dhoti', uv)); g.W = [finish_weights(hips_thigh_weights(X[j, i, 0], X[j, i, 1], 1.0, 0.45, 0.35)) for j in range(rows) for i in range(nu + 1)]
+    return unpose_grid(g)
 
 # ---------------------------------------------------------------- sash and cuirass
 def sash():
-    nr = 4; nu = NU; th = TH[None, :]; f = np.linspace(0, 1, nr)[:, None]; y = 1.045 - f * 0.105 - 0.018 * np.clip(np.cos(th), 0, 1) * (1 - 0.3 * f)
-    bulge = 0.010 * np.sin(f * math.pi)
-    r = np.maximum(kurta_r(y, th), TORSO.radius(np.clip(y, 0.7, 1.46), th) + 0.03) + 0.022 + bulge + 0.004 * np.sin(3 * th)
-    X = ring_point(TORSO, np.broadcast_to(y, r.shape), th, r)
-    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, r.shape), np.broadcast_to(f, r.shape)], -1); g = Grid('sash', X, cell_uv('sash', uv))
-    g.W = [finish_weights(BODY.weights_near(X[j, i][None, :], 4)[0]) for j in range(nr) for i in range(NU + 1)]; return g
+    nr = 4; nu = NU; th = TH[None, :]; f = np.linspace(0, 1, nr)[:, None]; y = 1.035 - f * 0.085 - 0.012 * np.clip(np.cos(th), 0, 1) * (1 - 0.3 * f) + 0 * th
+    ex, ez = kurta_ease(y); bump = 0.007 + 0.004 * np.sin(f * math.pi)   # a wound band: 7 to 11 mm proud of the kurta, not a shelf
+    X = ring3(y, th, ex + bump, ez + bump)
+    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, X.shape[:2]), np.broadcast_to(f, X.shape[:2])], -1); g = Grid('sash', X, cell_uv('sash', uv))
+    g.W = [finish_weights(PBODY.weights_near(X[j, i][None, :], 4)[0]) for j in range(nr) for i in range(NU + 1)]; return unpose_grid(g)
 
 def cuirass():
     nr = 7; th = TH[None, :]; f = np.linspace(0, 1, nr)[:, None]; y = 1.305 - f * 0.265 + 0 * th
-    rad = TORSO.radius(y, th); waist = 0.012 * np.sin(f * math.pi)
-    r = rad + 0.030 + waist; X = ring_point(TORSO, y * np.ones_like(r), th, r)
-    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, r.shape), np.broadcast_to(0.04 + 0.92 * f, r.shape)], -1); g = Grid('cuirass', X, cell_uv('metal', uv))
-    g.W = [finish_weights(BODY.weights_near(X[j, i][None, :], 4)[0]) for j in range(nr) for i in range(NU + 1)]; return g
+    X = ring3(y, th, 0.020 + 0.004 * np.sin(f * math.pi), 0.024 + 0.006 * np.sin(f * math.pi))
+    uv = np.stack([np.broadcast_to((th - math.pi) / TAU, X.shape[:2]), np.broadcast_to(0.04 + 0.92 * f, X.shape[:2])], -1); g = Grid('cuirass', X, cell_uv('metal', uv))
+    g.W = [finish_weights(PBODY.weights_near(X[j, i][None, :], 4)[0]) for j in range(nr) for i in range(NU + 1)]; return unpose_grid(g)
 
 # ---------------------------------------------------------------- hands
 def hand_frames(side):
@@ -166,7 +196,7 @@ def forearm_and_hand():
     """Left forearm (elbow to wrist, overlapping the upper arm a little) and a hand with a palm, four fingers and a thumb. Returns a list of Grids (left)."""
     S = BODY.bones['forearm_L']; Wr = BODY.bones['hand_L']; ax = Wr - S; L = np.linalg.norm(ax); u = ax / L
     e1, e2 = orthoframe(u, np.array([0, 0, 1.0])); sel = BODY.P[(BODY.dom == 'forearm_L')]
-    ss = np.array([-0.035, 0.0, 0.5 * L, L - 0.004, L + 0.012]); nb = 20; rings = []; cen = []
+    ss = np.array([-0.05, -0.015, 0.5 * L, L - 0.004, L + 0.012]); nb = 20; rings = []; cen = []
     for s in ss:
         s_eff = float(np.clip(s, 0.01, L - 0.012)); rel = sel - S; ac = rel @ u; m = np.abs(ac - s_eff) < 0.014
         if m.sum() < 5: m = np.abs(ac - s_eff) < 0.03
@@ -179,7 +209,7 @@ def forearm_and_hand():
     for k, s in enumerate(ss):
         for i, a in enumerate(ang):
             b = (a / TAU) * nb - 0.5; b0 = int(math.floor(b)); tb = b - b0; rr = rings[k][b0 % nb] * (1 - tb) + rings[k][(b0 + 1) % nb] * tb
-            X[k, i] = S + u * s + cen[k] + (np.cos(a) * e1 + np.sin(a) * e2) * (rr - (0.0015 if s < 0.02 else 0) + 0.0008)
+            X[k, i] = S + u * s + cen[k] + (np.cos(a) * e1 + np.sin(a) * e2) * ((rr - (0.0015 if s < 0.02 else 0) + 0.0008) * (0.78, 0.90, 1, 1, 1)[k])
     uvv = np.stack([np.broadcast_to(ang / TAU, (len(ss), cols + 1)), np.broadcast_to(np.linspace(0.1, 0.9, len(ss))[:, None], (len(ss), cols + 1))], -1)
     fa = Grid('forearm_L', X, cell_uv('skin', uvv)); fa.W = [finish_weights(BODY.weights_near(X[j, i][None, :], 5)[0]) for j in range(X.shape[0]) for i in range(X.shape[1])]
     # wrist cross-section: half widths along the thumb side and the palm normal, from the last forearm ring

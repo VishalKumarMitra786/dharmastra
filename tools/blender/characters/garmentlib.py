@@ -32,6 +32,37 @@ class Body:
             top = sorted(acc.items(), key=lambda e: -e[1])[:4]; s = sum(v for _, v in top); out.append([[b, v / s] for b, v in top])
         return out
 
+def euler_xyz(a, b, c):
+    """three.js Euler 'XYZ': R = Rx(a) Ry(b) Rz(c)."""
+    ca, sa, cb, sb, cc, sc = math.cos(a), math.sin(a), math.cos(b), math.sin(b), math.cos(c), math.sin(c)
+    Rx = np.array([[1, 0, 0], [0, ca, -sa], [0, sa, ca]]); Ry = np.array([[cb, 0, sb], [0, 1, 0], [-sb, 0, cb]]); Rz = np.array([[cc, -sc, 0], [sc, cc, 0], [0, 0, 1]])
+    return Rx @ Ry @ Rz
+
+class Posed:
+    """The body in a pose (Euler XYZ radians per bone, from the idle clip), by linear blend skinning with the dumped weights. Garments are fitted to the posed body
+    (that is what the player sees standing) and then un-posed with the same blend, so skinning them in the idle pose reproduces the fit exactly."""
+    def __init__(self, body, pose):
+        names = list(body.bones); self.body = body; self.M = {}
+        def world(n):
+            if n in self.M: return self.M[n]
+            par = body.parent[n]; at = body.bones[n]
+            if par is None: loc = np.eye(4); loc[:3, :3] = euler_xyz(*pose.get(n, (0, 0, 0))); loc[:3, 3] = at
+            else:
+                loc = np.eye(4); loc[:3, :3] = euler_xyz(*pose.get(n, (0, 0, 0))); loc[:3, 3] = at - body.bones[par]
+            W = loc if par is None else world(par) @ loc
+            self.M[n] = W; return W
+        self.skin = {}
+        for n in names:
+            bind = np.eye(4); bind[:3, 3] = -body.bones[n]; self.skin[n] = world(n) @ bind
+    def matrix(self, w):
+        A = np.zeros((4, 4))
+        for b, x in w: A += x * self.skin[b]
+        return A
+    def pose_points(self, P, W):
+        return np.array([(self.matrix(w) @ np.append(p, 1.0))[:3] for p, w in zip(P, W)])
+    def unpose(self, p, w):
+        return (np.linalg.inv(self.matrix(w)) @ np.append(p, 1.0))[:3]
+
 def circ_smooth(a, n=2, axis=-1):
     for _ in range(n): a = 0.25 * np.roll(a, 1, axis) + 0.5 * a + 0.25 * np.roll(a, -1, axis)
     return a
@@ -66,6 +97,23 @@ class RadialTable:
         r0 = self.R[j0, b0] * (1 - tb) + self.R[j0, b1] * tb; r1 = self.R[j0 + 1, b0] * (1 - tb) + self.R[j0 + 1, b1] * tb
         return r0 * (1 - ty) + r1 * ty
     def zcen(self, y): return np.interp(y, self.ys, self.zc)
+
+class Profile:
+    """Smooth per-height body envelope: half width a(y), front zf(y) and back zb(y) of the masked vertices (1 cm steps, 3 cm gaussian smoothing)."""
+    def __init__(self, body, mask, y0, y1, step=0.01, half=0.013, sigma=0.014, dilate=2):
+        self.ys = np.arange(y0, y1 + 1e-6, step); P = body.P[mask]; A = []; F = []; Bk = []
+        for y in self.ys:
+            s = P[np.abs(P[:, 1] - y) < half]
+            if len(s): A.append(np.abs(s[:, 0]).max()); F.append(s[:, 2].max()); Bk.append(s[:, 2].min())
+            else: A.append(np.nan); F.append(np.nan); Bk.append(np.nan)
+        def sm(v, sgn=1):
+            v = np.array(v); ok = ~np.isnan(v); v = np.interp(self.ys, self.ys[ok], v[ok]); v = np.array([v[max(0, i - dilate):i + dilate + 1].max() if sgn > 0 else v[max(0, i - dilate):i + dilate + 1].min() for i in range(len(v))]); k = np.exp(-0.5 * (np.arange(-8, 9) * step / sigma) ** 2); k /= k.sum()
+            return np.convolve(np.pad(v, 8, mode='edge'), k, mode='valid')
+        self.A = sm(A); self.F = sm(F); self.B = sm(Bk, -1)
+    def a(self, y): return np.interp(y, self.ys, self.A)
+    def zf(self, y): return np.interp(y, self.ys, self.F)
+    def zb(self, y): return np.interp(y, self.ys, self.B)
+    def zc(self, y): return 0.5 * (self.zf(y) + self.zb(y))
 
 class Grid:
     """A garment surface: X (rows, cols, 3) with the last column a duplicate of the first (closed ring) or an open strip; UV (rows, cols, 2); weights per vertex."""

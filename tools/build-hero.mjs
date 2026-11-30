@@ -21,7 +21,7 @@ const RAW = 'https://raw.githubusercontent.com/makehumancommunity/makehuman/mast
 const OUT = join(ROOT, 'assets/characters');
 // Target triangles. The whole hero (soldier with armour and a helmet) must stay under about 6,000 including headgear.
 const ARM_K = 1.2; // arm length factor, see the stretch below
-const BODY_TARGET = { head: 1500, hands: 1000, armup: 120, torso: 520, thigh: 140, shin: 180, foot: 200 };
+const BODY_TARGET = { head: 1500, hands: 1000, armup: 260, torso: 520, thigh: 140, shin: 180, foot: 200 };
 const GARMENT_TARGET = { tunic: 650, sash: 96, cuirass: 360, dhoti: 360, dhotiLong: 420, shoes: 240 };
 
 const SOURCES = [['LICENSE.md'], ['LICENSE.ASSETS.md'], ['makehuman/data/3dobjs/base.obj'], ['makehuman/data/rigs/default.mhskel'], ['makehuman/data/rigs/default_weights.mhw']];
@@ -305,7 +305,7 @@ async function main() {
     console.log('blender parts: ' + Object.entries(G).map(([k, g]) => `${k} ${g.T.length / 3}`).join(', '));
   }
   // ---------------- body groups: sort triangles by group so a variant can drop covered skin ----------------
-  const SORT_GROUPS = [...GROUPS, 'torsoTop', 'neck']; const bodyGroups = {}; { const byG = {}; for (const g of SORT_GROUPS) byG[g] = []; for (let t = 0; t < rb.T.length; t += 3) { let g = triGroup(rb.T, t, rb.dom); if (g === 'head' && Math.min(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) < 5.72) g = 'neck'; // the base of the neck stays when the High head replaces the head group
+  const SORT_GROUPS = [...GROUPS, 'torsoTop', 'neck']; const bodyGroups = {}; { const byG = {}; for (const g of SORT_GROUPS) byG[g] = []; for (let t = 0; t < rb.T.length; t += 3) { let g = triGroup(rb.T, t, rb.dom); if (g === 'head' && Math.min(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) < 5.86) g = 'neck'; // the base of the neck stays when the High head replaces the head group
     if (g === 'torso' && Math.max(rb.P[rb.T[t] * 3 + 1], rb.P[rb.T[t + 1] * 3 + 1], rb.P[rb.T[t + 2] * 3 + 1]) > 4.55) g = 'torsoTop'; byG[g].push(rb.T[t], rb.T[t + 1], rb.T[t + 2]); } if (blenderHands) byG.hands = []; let o = 0; const T2 = []; for (const g of SORT_GROUPS) { bodyGroups[g] = [o, byG[g].length]; T2.push(...byG[g]); o += byG[g].length; } rb.T = Uint32Array.from(T2); }
 
   // ---------------- merge into one vertex buffer ----------------
@@ -323,7 +323,7 @@ async function main() {
     const frac = (a, b, cell) => { const [cx, cy] = cell; return [(cx + 0.03 + 0.94 * a) / 4, (cy + 0.03 + 0.94 * b) / 4]; };
     const cyl = (cx0, cx1) => Math.max(0, Math.min(1, (Math.atan2(x, z) / (2 * Math.PI) + 0.5 - cx0) / (cx1 - cx0)));
     const hy = (y0, y1) => Math.max(0, Math.min(1, 1 - (y - y0) / (y1 - y0)));
-    if (p.slot === 0 && p.name === 'body' && p.headVert) { const a = Math.max(0, Math.min(1, (x - FACE.x0) / (FACE.x1 - FACE.x0))); const b = Math.max(0, Math.min(1, (FACE.y1 - y) / (FACE.y1 - FACE.y0))); const [cx, cy] = [0, 0]; return [(cx + 0.015 + 1.97 * a) / 4, (cy + 0.015 + 1.97 * b) / 4]; }
+    if (p.slot === 0 && p.name === 'body' && p.headVert && y > 6.1) { const a = Math.max(0, Math.min(1, (x - FACE.x0) / (FACE.x1 - FACE.x0))); const b = Math.max(0, Math.min(1, (FACE.y1 - y) / (FACE.y1 - FACE.y0))); const [cx, cy] = [0, 0]; return [(cx + 0.015 + 1.97 * a) / 4, (cy + 0.015 + 1.97 * b) / 4]; }
     switch (p.uv || 'skin') {
       case 'tunic': {
         if (Math.abs(x) > Math.abs(armHead[0]) - 0.1 && y < 5.4) { const [along, ang] = arm(x, y, z); return frac(Math.max(0, Math.min(1, ang / (2 * Math.PI) + 0.5)), 0.5 + along * 0.38, CELL.tunic); } // sleeves map to the lower half, cuff at the end

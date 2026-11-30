@@ -96,7 +96,13 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     const extra = parts.flatMap((p) => p.extra); const boneNamesAll = [...names, ...extraBoneNames(extra)];
     const extraV = parts.reduce((a, p) => a + p.pos.length / 3, 0); const total = nv + extraV;
     const pos = new Float32Array(total * 3); const nor = new Float32Array(total * 3); const uv = new Float32Array(total * 2); const paint = new Float32Array(total * 2); const jnt = new Uint16Array(total * 4); const wgt = new Float32Array(total * 4);
-    pos.set(base.pos); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.05 && y < 1.34 && Math.abs(pos[i * 3]) < 0.19 && pos[i * 3 + 2] > 0.14) pos[i * 3 + 2] = 0.14 + (pos[i * 3 + 2] - 0.14) * 0.25; } }
+    pos.set(base.pos);
+    if (!L.female) { // a male frame: broader shoulders and chest, a fuller waist, hips unchanged (the base mesh is neutral). One map of position, so skin and every garment stay in register.
+      const K = [[1.46, 0], [1.40, 0.07], [1.31, 0.15], [1.21, 0.12], [1.10, 0.06], [1.0, 0.02], [0.92, 0]];
+      for (let i = 0; i < nv; i++) { const y = pos[i * 3 + 1]; if (y < 0.92 || y > 1.46) continue; let k = 0; for (let j = 0; j < K.length - 1; j++) if (y <= K[j][0] && y >= K[j + 1][0]) { const t = (K[j][0] - y) / (K[j][0] - K[j + 1][0]); k = K[j][1] + (K[j + 1][1] - K[j][1]) * t; break; }
+        const ax = Math.abs(pos[i * 3]); const w = ax < 0.2 ? 1 : ax > 0.34 ? 0 : 1 - (ax - 0.2) / 0.14; pos[i * 3] *= 1 + k * w; }
+    }
+    if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.05 && y < 1.34 && Math.abs(pos[i * 3]) < 0.19 && pos[i * 3 + 2] > 0.14) pos[i * 3 + 2] = 0.14 + (pos[i * 3 + 2] - 0.14) * 0.25; } }
     nor.set(base.nor); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.02 && y < 1.37 && Math.abs(pos[i * 3]) < 0.21 && pos[i * 3 + 2] > 0.1) { const m = 0.8; const nx = nor[i * 3] * (1 - m); const ny = nor[i * 3 + 1] * (1 - m); const nz = nor[i * 3 + 2] * (1 - m) + m; const l = Math.hypot(nx, ny, nz); nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l; } } } uv.set(base.uv); paint.set(base.paint); jnt.set(base.jnt); wgt.set(base.wgt);
     let vo = nv; const idx = []; for (const [f, c] of ranges) for (let i = 0; i < c; i++) idx.push(base.idx[f + i]);
     for (const p of parts) {

@@ -9,11 +9,11 @@ gl.toneMapping = THREE.ACESFilmicToneMapping; gl.toneMappingExposure = Number(q.
 const scene = new THREE.Scene(); { const c = SKIES[q.get('sky') || 'hastinapur']; if (q.has('sunaz')) c.azim = Number(q.get('sunaz')); if (q.has('sunel')) c.elev = Number(q.get('sunel')); } const sky = createSky(THREE, gl, q.get('sky') || 'hastinapur'); scene.add(sky.mesh); scene.environment = sky.env; scene.environmentIntensity = sky.cfg.env;
 const sun = new THREE.DirectionalLight(sky.cfg.sun[0], sky.cfg.sun[1]); sun.position.copy(sky.sun).multiplyScalar(300); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); const sc = sun.shadow.camera; sc.left = sc.bottom = -80; sc.right = sc.top = 80; sc.far = 800; scene.add(sun);
 const ground = new THREE.Mesh(new THREE.PlaneGeometry(2000, 2000), new THREE.MeshStandardMaterial({ color: 0x8d7a62, roughness: 0.95 })); ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; scene.add(ground);
-const kit = await createHumanKit(THREE, { atlas: Number(q.get('atlas') || 512) });
+const kit = await createHumanKit(THREE, { atlas: Number(q.get('atlas') || 512), waitHigh: q.get('wait') !== '0', tier: q.get('tier') || undefined });
 const roles = (q.get('looks') || 'hero').split(','); const humans = []; const state = q.get('state') || 'idle'; const t = Number(q.get('t') || 0.2);
 roles.forEach((r, i) => {
   const L = r === 'hero' ? heroLook({ body: q.get('body') || 'm', skin: '#c68a5a', hair: '#1b1210', hairStyle: q.get('hair') || 'short', eyes: '#3a7bd8', outfitColor: '#ff8a1f', accent: '#e8432e' }, q.get('weapon') || 'none') : makeLook(r.split(':')[0], Number(r.split(':')[1] || i + 1));
-  const h = kit.spawn(L); h.root.position.set((i - (roles.length - 1) / 2) * 30, 0, 0); scene.add(h.root); humans.push(h);
+  if (q.has('ov')) Object.assign(L, JSON.parse(q.get('ov'))); const h = kit.spawn(L); h.root.position.set((i - (roles.length - 1) / 2) * 30, 0, 0); scene.add(h.root); humans.push(h);
 });
 const cam = new THREE.PerspectiveCamera(Number(q.get('fov') || 35), 1, 1, 6000);
 const view = q.get('view') || 'front'; const az = (Number(q.get('az') ?? { front: 0, side: 90, back: 180, three: 40 }[view]) || 0) * Math.PI / 180; const dist = Number(q.get('dist') || 150); const hy = Number(q.get('h') || 34);
