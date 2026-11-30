@@ -273,6 +273,7 @@ export function warpDt(dt, { hitstop = 0, timeScale = 1 } = {}) { return hitstop
 //  - lean: forward with speed, into a turn (centripetal), plus the person's posture
 //  - breathing at every speed
 // gait: {swing, elbow, lean, sway, roll, head, tilt, shrug, breath}; all optional, 1 or 0 is the clip as authored.
+export const ARM_CLEAR = 0.16; // radians of extra shoulder abduction for a free arm
 export const GAIT0 = { swing: 1, elbow: 0.2, lean: 0, sway: 1, roll: 1, head: 1, tilt: 0, shrug: 0, breath: 1, twist: 1 };
 const phaseCache = {};
 // cycle fraction at which the left foot is in mid-stance, found from the clip itself (the left thigh swings back fastest there)
@@ -305,7 +306,7 @@ export function naturalize(o, c, plan, held) {
   for (const s of ['L', 'R']) {
     if (held[s]) continue; const ua = R['upperarm_' + s]; const fa = R['forearm_' + s]; const r0 = rest('upperarm_' + s, 0);
     ua[0] = r0 + (ua[0] - r0) * (1 + (G.swing - 1) * lw); const fwd = clamp01(-(ua[0] - r0) / 0.45);
-    fa[0] += lw * G.elbow * (0.5 + 1.1 * fwd) * (1 + 0.5 * sp); ua[2] += (s === 'L' ? -1 : 1) * 0.04 * lw; // a little clear of the hip
+    fa[0] += lw * G.elbow * (0.5 + 1.1 * fwd) * (1 + 0.5 * sp); ua[2] -= (s === 'L' ? -1 : 1) * (ARM_CLEAR + 0.04 * lw); // clear of the hip: the kurta is a tube wider than a hanging arm, so a straight arm puts the hand inside the cloth
   }
   // lean into a turn: top of the body toward the inside, proportional to speed and turn rate
   if (c.turnRate) { const tl = Math.max(-0.16, Math.min(0.16, c.turnRate * v * 0.045)) * (0.3 + 0.7 * lw); R.spine[2] -= tl; R.hips_root[2] -= tl * 0.4; R.thigh_L[2] += tl * 0.4; R.thigh_R[2] += tl * 0.4; R.head[2] += tl * 0.5; o.sway -= tl * 0.02;

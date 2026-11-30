@@ -19,3 +19,13 @@ Owner of this file: animator. Code: `src/gfx/human/anim.js`, `src/gfx/human/clip
 
 ## Cost notes
 Hem and hair springs run only at `lod 0` (hem) and `lod < 2` (hair); `setLod` by distance as now. Weapon inertia and overlap springs run at `lod < 2`. Nothing runs for far people.
+
+## Round A6 (hands, fight moves): what the animator now reads, and what would make it exact
+Already in the frame and used now (no sim change): `ctx.atk = {kind, progress, hit}` from `drivePlayer`. Every player blow has its own `hit` fraction (hitAt / swing in src/combat.js), so `plan.js moveId()` tells jab, cross, kick, haymaker, sweep, thrust, overhead, cut1, cut3, heavy and the finisher apart by it; the two blows that share a fraction (sweep and backsweep, cut1 and cut2) alternate on the chain counter kept in `o.mem`, which resets after 1.1 s without a swing.
+Wanted from `src/renderer3d.js` (not edited by the animator), makes the choice exact instead of inferred:
+1. In `drivePlayer`, pass `ctx.atk.id = A.id` and `ctx.atk.step = A.step` (both are already in `frame.attack`: `{id, step, via}`). `moveId` uses `atk.id` (`'cut2'` or `'sword.cut2'`) when present and ignores the inference. This also fixes the chain after a pause that is shorter than 1.1 s but where the sim restarted at step 0.
+2. In `drivePlayer`, for `pst === 'finisher'` the hit fraction 0.5 identifies it; if the sim ever gives the finisher another `hit`, send `ctx.atk.id = 'finisher'`.
+3. Hero hurt direction: `ctx.hitDir = heroHitDir` is already sent for `hurt`; the four directional clips (front, back, left, right) are chosen from it.
+4. Dodge direction is not in the frame. `dodge_roll` is a forward roll whatever the heading; if the sim has `p.dodgeAngle - c.angle`, pass `ctx.dodgeDir` (radians, 0 = forward) and a back or side roll can be authored.
+Hit reactions: the sim's hurt state (0.25 s) is shorter than the 0.5 s reaction. `planClips` remembers the reaction and plays its tail over locomotion until it ends or another action starts, so nothing needs to change in the sim; a `hurt` state of 0.4 s would only make the peak a little longer.
+Hands: `ctx.handPose = {L, R}` (names in `GRIP_POSES`) forces a hand pose for studio shots and scripted moments; nothing in the game sets it.

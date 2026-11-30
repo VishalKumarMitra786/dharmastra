@@ -263,5 +263,11 @@ def bow_release():
 
 
 def all_clips():
+    import clips_fight
+    new = clips_fight.all_clips(); names = {x['name'] for x in new}
+    return new + [x for x in _old_clips() if x['name'] not in names]
+
+
+def _old_clips():
     return [sword_light_1(), sword_light_2(), sword_light_3(), sword_heavy(), club_overhead(), staff_swing(), staff_heavy(), spear_thrust(), spear_sweep(),
             fists_jab(), fists_cross(), fists_kick(), shield_bash(), captain_lunge(), captain_slam(), captain_call(), block_hold(), parry(), shove(), bow_draw(), bow_release()]

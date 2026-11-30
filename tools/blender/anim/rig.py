@@ -22,6 +22,7 @@ BONES = ['hips_root', 'hips', 'spine', 'chest', 'neck', 'head'] + [n for s in 'L
 REST = {'upperarm_L': (0.02, 0.1, -0.66), 'upperarm_R': (0.02, -0.1, 0.66), 'forearm_L': (0.8, 0, 0), 'forearm_R': (0.8, 0, 0), 'shoulder_L': (0, 0, -0.06), 'shoulder_R': (0, 0, 0.06),
         'thumb_L': (0, 0, 0.2), 'thumb_R': (0, 0, -0.2), 'fingers_L': (0.25, 0, 0), 'fingers_R': (0.25, 0, 0), 'fingers2_L': (0.3, 0, 0), 'fingers2_R': (0.3, 0, 0)}
 D2R = math.pi / 180.0
+FINGER_BONES = {f'{n}_{s}' for n in ('thumb', 'fingers', 'fingers2') for s in 'LR'}
 
 
 def _load():
@@ -285,6 +286,7 @@ def write_glb(path, clips):
         t1 = add(struct.pack('<f', 0.0), 5126, 1, 'SCALAR', minmax=([0.0], [0.0]))
         samplers = []; channels = []
         for b in BONES:
+            if b in FINGER_BONES: continue   # fingers are driven at run time by src/gfx/human/hands.js (per-finger bones); the clips carry none
             qs = []; last = None
             for p in fr:
                 q = rotm(*p.rot[b]).to_quaternion()
@@ -294,7 +296,7 @@ def write_glb(path, clips):
             r0 = REST.get(b, (0, 0, 0))
             if const and (rotm(*r0).to_quaternion() - qs[0]).magnitude < 1e-4: continue
             use = [qs[0]] if const else qs
-            data = b''.join(struct.pack('<4h', *[max(-32767, min(32767, round(v * 32767))) for v in (q.x, q.y, q.z, q.w)]) for q in use)
+            data = b''.join(struct.pack('<4h', *[max(-32767, min(32767, round(v * 4095) * 8)) for v in (q.x, q.y, q.z, q.w)]) for q in use)   # 12 bit: the low three bits are zero, which gzips well (0.0002 rad)
             acc = add(data, 5122, len(use), 'VEC4', {'normalized': True})
             samplers.append({'input': t1 if const else tin, 'output': acc, 'interpolation': 'LINEAR'})
             channels.append({'sampler': len(samplers) - 1, 'target': {'node': idx[b], 'path': 'rotation'}})

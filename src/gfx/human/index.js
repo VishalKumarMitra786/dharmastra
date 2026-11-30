@@ -1,13 +1,15 @@
 // The human pipeline: loads hero.glb once, then spawns any number of people from looks. A person is one skinned mesh (one draw call) built from the
 // shells and body groups its look selects, plus run-time hair/headgear vertices, painted by its own albedo atlas and lit with the shared normal and
 // roughness/metal maps. Cloth tails and long hair ride on short spring bone chains for secondary motion.
-import { BONES, REST, pose, makePose, blendPose, copyPose, STRIDE_WALK, STRIDE_RUN, strideFor, gaitFor, hash01 } from './anim.js';
+import { BONES, REST, pose, makePose, blendPose, copyPose, STRIDE_WALK, STRIDE_RUN, strideFor, gaitFor, hash01, CLIPS, attackPhase } from './anim.js';
 import { shellsFor, geometryKey, lookKey } from './looks.js';
 import { paintAtlas, paintFace, buildHeightRough, heightToNormal, NORMAL_STRENGTH, composeCloth } from './paint.js';
 import { buildHeadgear, buildSashTail, EXTRA_BONES } from './headgear.js';
 import { createProps, paintPropsAtlas, PROP_CELL } from './props.js';
 import { rng } from './looks.js';
-import { applyGrip } from './grips.js';
+import { heldProps } from './grips.js';
+import { planFingers } from './fingers.js';
+import { createHands } from './hands.js';
 import { loadHighPack, createHeadMaterials, buildHeadGeometry, createFace, pickIdentity, loadHairPack, buildHairGeometry, hairMaterial, hairNames } from './highpack.js';
 
 export const UNITS_PER_M = 38.4;
@@ -57,6 +59,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
   const W = (n) => world[names.indexOf(n)];
   const legs = { l1: W('thigh_L')[1] - W('shin_L')[1], l2: W('shin_L')[1] - W('foot_L')[1] + 0.07 };
   const head = ex.head; const hipsY = W('hips_root')[1];
+  const fingerPlan = planFingers(names, (n) => W(n), base.pos, base.jnt, base.wgt); // four finger bones pairs per hand (see fingers.js)
   // ---- shared textures ----
   const lin = (data, S) => { const t = new THREE.DataTexture(data, S, S, THREE.RGBAFormat); t.generateMipmaps = true; t.minFilter = THREE.LinearMipmapLinearFilter; t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.anisotropy = anisotropy; t.flipY = false; t.needsUpdate = true; return t; };
   const hr = buildHeightRough(atlas); let nrm = heightToNormal(hr.h, atlas, (k) => NORMAL_STRENGTH[k] * (atlas / 512)); let nrmSize = atlas;
@@ -110,7 +113,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     const hg = buildHeadgear(head, { hair: hp ? 'none' : L.hair.style, headgear: L.headgear.type, carry: L.carry, wrap: !ex.shells[L.headgear.type] });
     if (hp && hairNames(L).some((n) => /long|braid/.test(n))) hg.extra.push({ names: EXTRA_BONES.hair, parent: 'head', at: [0, hg.E.cy - hg.E.ry * 0.5, hg.E.cz - hg.E.rz * 0.8], step: -0.11 });
     const parts = [hg]; if (L.sash && L.role !== 'hero' && L.sash === 'tail') parts.push(buildSashTail(W('hips')[1] + 0.02));
-    const extra = parts.flatMap((p) => p.extra); const hemAt = [0, W('hips')[1] - 0.02, W('hips')[2]]; for (const nm of HEM_BONES) extra.push({ names: [nm], parent: 'hips', at: hemAt, step: 0, kind: 'hem' }); const boneNamesAll = [...names, ...extraBoneNames(extra)];
+    const extra = parts.flatMap((p) => p.extra); const hemAt = [0, W('hips')[1] - 0.02, W('hips')[2]]; for (const nm of HEM_BONES) extra.push({ names: [nm], parent: 'hips', at: hemAt, step: 0, kind: 'hem' }); if (fingerPlan) extra.push(...fingerPlan.entries); const boneNamesAll = [...names, ...extraBoneNames(extra)];
     const extraV = parts.reduce((a, p) => a + p.pos.length / 3, 0); const total = nv + extraV;
     const pos = new Float32Array(total * 3); const nor = new Float32Array(total * 3); const uv = new Float32Array(total * 2); const paint = new Float32Array(total * 2); const jnt = new Uint16Array(total * 4); const wgt = new Float32Array(total * 4);
     pos.set(base.pos);
@@ -120,7 +123,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
         const ax = Math.abs(pos[i * 3]); const w = ax < 0.2 ? 1 : ax > 0.34 ? 0 : 1 - (ax - 0.2) / 0.14; pos[i * 3] *= 1 + k * w; }
     }
     if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.05 && y < 1.34 && Math.abs(pos[i * 3]) < 0.19 && pos[i * 3 + 2] > 0.14) pos[i * 3 + 2] = 0.14 + (pos[i * 3 + 2] - 0.14) * 0.25; } }
-    nor.set(base.nor); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.02 && y < 1.37 && Math.abs(pos[i * 3]) < 0.21 && pos[i * 3 + 2] > 0.1) { const m = 0.8; const nx = nor[i * 3] * (1 - m); const ny = nor[i * 3 + 1] * (1 - m); const nz = nor[i * 3 + 2] * (1 - m) + m; const l = Math.hypot(nx, ny, nz); nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l; } } } uv.set(base.uv); paint.set(base.paint); jnt.set(base.jnt); wgt.set(base.wgt); hemWeights(jnt, wgt, pos, ex.shells, sel.shells, boneNamesAll, hemAt);
+    nor.set(base.nor); if (!L.female) for (const sname of ['tunic', 'cuirass', 'sash']) { const sv = ex.shells[sname]; for (let i = sv.vertices[0]; i < sv.vertices[0] + sv.vertices[1]; i++) { const y = pos[i * 3 + 1]; if (y > 1.02 && y < 1.37 && Math.abs(pos[i * 3]) < 0.21 && pos[i * 3 + 2] > 0.1) { const m = 0.8; const nx = nor[i * 3] * (1 - m); const ny = nor[i * 3 + 1] * (1 - m); const nz = nor[i * 3 + 2] * (1 - m) + m; const l = Math.hypot(nx, ny, nz); nor[i * 3] = nx / l; nor[i * 3 + 1] = ny / l; nor[i * 3 + 2] = nz / l; } } } uv.set(base.uv); paint.set(base.paint); jnt.set(base.jnt); wgt.set(base.wgt); hemWeights(jnt, wgt, pos, ex.shells, sel.shells, boneNamesAll, hemAt); if (fingerPlan) fingerPlan.remap(jnt, wgt, (n) => boneNamesAll.indexOf(n));
     let vo = nv; const idx = []; for (const [f, c] of ranges) for (let i = 0; i < c; i++) idx.push(base.idx[f + i]);
     for (const p of parts) {
       const n = p.pos.length / 3; pos.set(p.pos, vo * 3); nor.set(p.nor, vo * 3); uv.set(p.uv, vo * 2);
@@ -144,11 +147,13 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     for (const e of G.extra) {
       const par = bones[names.indexOf(e.parent)]; const parW = W(e.parent); let prev = par; let prevW = parW;
       const chain = [];
-      e.names.forEach((nm, k) => { const wp = k === 0 ? e.at : [e.at[0], e.at[1] + e.step * k, e.at[2]]; const b = new THREE.Bone(); b.name = nm; b.position.set(wp[0] - prevW[0], wp[1] - prevW[1], wp[2] - prevW[2]); prev.add(b); all.push(b); inv.push(new THREE.Matrix4().makeTranslation(-wp[0], -wp[1], -wp[2])); prev = b; prevW = wp; chain.push({ bone: b, a: [0, 0], v: [0, 0] }); });
+      e.names.forEach((nm, k) => { const wp = e.pts ? e.pts[k] : k === 0 ? e.at : [e.at[0], e.at[1] + e.step * k, e.at[2]]; const b = new THREE.Bone(); b.name = nm; b.position.set(wp[0] - prevW[0], wp[1] - prevW[1], wp[2] - prevW[2]); prev.add(b); all.push(b); inv.push(new THREE.Matrix4().makeTranslation(-wp[0], -wp[1], -wp[2])); prev = b; prevW = wp; chain.push({ bone: b, a: [0, 0], v: [0, 0] }); });
       chain.kind = e.kind; chain.name = e.names[0]; chains.push(chain);
     }
     const skel = new THREE.Skeleton(all, inv); const mesh = new THREE.SkinnedMesh(G.geo, A.mat); mesh.add(root.children[0]); mesh.bind(skel, new THREE.Matrix4()); mesh.frustumCulled = true; mesh.name = 'human-mesh'; root.add(mesh);
     const bmap = {}; for (const n of BONES) bmap[n] = bones[names.indexOf(n)];
+    const lampQ = new THREE.Quaternion(); const lampH = new THREE.Quaternion(); const lampE = new THREE.Euler(); const lamp = { x: 0, z: 0, vx: 0, vz: 0 }; let lampPrev = null; let lampOm = 0;
+    const hands = fingerPlan ? createHands(THREE, bmap, chains, fingerPlan.axes) : null;
     const hips0 = bmap.hips_root.position.clone();
     // ---- held props ----
     const attached = {};
@@ -163,7 +168,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
     const H = { look: L, root, mesh, bones: bmap, attached, cycle: ((L.seed * 0.37) % 1), lod, tris: G.tris, atlas: A, weaponShown: null, blink: 0, blinkAt: 2 + (L.seed % 5), blinkT: -1, t: 0 };
     const cur = makePose(); const tgt = makePose(); const rngS = rng(L.seed * 3 + 1); const seed = hash01(L.seed * 7 + 3) * 6; void rngS; let lastState = ''; let stateT = 0; let lastSpeed = 0; const fall = { yaw: 0 };
     const gait = gaitFor(L); const crowd = L.role === 'townsperson' || L.role === 'keeper' || L.role === 'elder'; const gesture = { name: '', n: -1, t0: 0 }; let turnLP = 0; const ov = makeOverlap(); const wag = { x: { a: 0, v: 0 }, z: { a: 0, v: 0 } }; const prevRot = { sy: 0, ux: 0, hy: 0, sx: 0 };
-    H.gait = gait; H.gesture = gesture;
+    H.gait = gait; H.gesture = gesture; H.hands = hands;
     const wantMouth = L.role === 'hero' || L.role === 'boss';
     H.priority = wantMouth ? 1 : 0; H.headOn = false;
     const slotFree = () => H.priority > 0 || active < cap;
@@ -201,7 +206,7 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
       const accel = (c.speed - lastSpeed) / Math.max(dt, 1e-3) / UNITS_PER_M; lastSpeed = c.speed || 0;
       turnLP += ((c.turnRate || 0) - turnLP) * (1 - Math.exp(-8 * Math.min(dt, 0.1)));
       const heldSides = { L: !!(L.left && L.left !== 'none') || L.carry === 'pot' || L.carry === 'bundle' || L.right === 'bow', R: (L.right && L.right !== 'none' && L.right !== 'bow') || L.carry === 'pot' || L.carry === 'bundle' };
-      pose(tgt, { state: st, t: tState, gait, held: heldSides, variant: c.variant, turnRate: c.reduced ? 0 : turnLP, cycle: H.cycle, speed: sp, time: (c.time || 0) + seed, weapon: c.weapon || L.right, crouch: c.crouch ? 1 : 0, atk: c.atk, windup: c.windup, draw: c.draw, carry: L.carry === 'none' && L.left === 'lamp' ? 'lamp' : L.carry, stoop: L.stoop, legs, seed, hitDir: c.hitDir, look: c.look, hitstop: c.hitstop,  listen: c.listen, dodgeDur: c.dodgeDur, chain: c.atk && c.atk.chain });
+      pose(tgt, { state: st, t: tState, gait, held: heldSides, variant: c.variant, turnRate: c.reduced ? 0 : turnLP, cycle: H.cycle, speed: sp, time: (c.time || 0) + seed, weapon: c.weapon || L.right, crouch: c.crouch ? 1 : 0, atk: c.atk, windup: c.windup, draw: c.draw, carry: L.carry === 'none' && L.left === 'lamp' ? 'lamp' : L.carry, stoop: L.stoop, legs, seed, hitDir: c.hitDir, shield: L.left === 'shield', look: c.look, hitstop: c.hitstop,  listen: c.listen, dodgeDur: c.dodgeDur, chain: c.atk && c.atk.chain });
       const k = dt > 0.2 || c.snap ? 1 : 1 - Math.exp(-(tgt.loco ? 70 : st === 'attack' || st === 'hurt' || st === 'dodge' || st === 'shove' || st === 'parry' || st === 'strike' ? 30 : st === 'down' ? 18 : 14) * dt);
       blendPose(cur, tgt, k);
       const adds = { hy: 0, hx: 0, cy: 0, fr: 0 };
@@ -218,7 +223,12 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
       }
       for (const n of BONES) { const r = cur.rot[n]; bmap[n].rotation.set(r[0], r[1], r[2]); }
       bmap.head.rotation.y += adds.hy; bmap.head.rotation.x += adds.hx; bmap.chest.rotation.y += adds.cy; bmap.forearm_R.rotation.x += adds.fr;
-      { const gripOf = (n) => (n === 'bow' || n === 'shield' ? n : n); const rh = L.right && L.right !== 'none' ? gripOf(c.weapon && c.weapon !== 'none' ? c.weapon : L.right) : 'relaxed'; applyGrip(bmap, 'R', L.right === 'bow' ? 'relaxed' : (st === 'aim' ? 'arrow' : rh), 0.85); const lh = L.left === 'lamp' ? 'lamp' : L.left === 'shield' ? 'shield' : (L.right === 'bow' || L.left === 'bow') ? 'bow' : (L.carry === 'pot' ? 'pot' : 'relaxed'); applyGrip(bmap, 'L', lh, 0.85); if (c.grip) applyGrip(bmap, c.gripSide || 'R', c.grip, 1); }
+      if (hands && lod < 2) { // fingers, thumb and wrists: grips per prop, open and close for pickup, give, take, namaste and talk, lag behind the arm swing
+        const hp = heldProps(L, c); const ck = tgt.clip && !tgt.clip.includes('+') ? CLIPS.get(tgt.clip) : null; const mk = ck ? { w: ck.extras.w, a: ck.extras.a, dur: ck.dur } : null;
+        let atk = null; if (st === 'attack' || st === 'shove') { if (c.atk) atk = attackPhase(c.atk.progress, c.atk.hit); } else if (st === 'windup') atk = { phase: 'windup', u: c.windup ?? 0 }; else if (st === 'strike') atk = { phase: 'active', u: c.u ?? 0 }; else if (st === 'recover') atk = { phase: 'recover', u: c.u ?? 0 };
+        const base = { st, t: tState, time: (c.time || 0) + seed, seed, sp, atk, clip: mk, draw: c.draw || 0, kind: c.atk && c.atk.kind };
+        hands.update(dt, { L: { ...base, side: 'L', held: hp.L, override: c.handPose && c.handPose.L }, R: { ...base, side: 'R', held: hp.R, override: c.handPose && c.handPose.R } }, { L: cur.rot.upperarm_L[0] + cur.rot.forearm_L[0], R: cur.rot.upperarm_R[0] + cur.rot.forearm_R[0] }, { L: !!hp.L, R: !!hp.R }, { time: (c.time || 0) + seed, seed, reduced: !!c.reduced, lod });
+      }
       bmap.hips_root.position.set(hips0.x + cur.sway, hips0.y + cur.lift, hips0.z + cur.fwd);
       // blink (the player's face is repainted; the crowd keeps open eyes)
       if (face) face.update(dt, { state: st, reduced: c.reduced, expression: c.expression });
@@ -232,11 +242,19 @@ export async function createHumanKit(THREE, { url = new URL('../../../assets/cha
         const tgt4 = { hem_F: [0.1 * spd + 0.012 * acc - 0.3 * fwdLeg + brz, 0], hem_B: [0.12 * spd + 0.012 * acc + 0.3 * backLeg + brz, 0], hem_L: [0, -turnLP * 0.02 + 0.5 * cur.sway - 0.4 * fwdLeg * 0 + brz * 0.5], hem_R: [0, -turnLP * 0.02 + 0.5 * cur.sway + brz * 0.5] };
         for (const ch of chains) { if (ch.kind !== 'hem') continue; const j = ch[0]; const T = tgt4[ch.name]; for (let a = 0; a < 2; a++) { j.v[a] += ((T[a] - j.a[a]) * 70 - j.v[a] * 6.5) * kk; j.a[a] += j.v[a] * kk; j.a[a] = Math.max(-0.35, Math.min(0.35, j.a[a])); } j.bone.rotation.set(j.a[0], 0, j.a[1]); }
       }
-      if (lod < 2) for (const ch of chains) { if (ch.kind === 'hem') continue; const kk = Math.min(dt, 0.05); ch.forEach((j, n) => {
+      if (lod < 2) for (const ch of chains) { if (ch.kind === 'hem' || ch.kind === 'finger') continue; const kk = Math.min(dt, 0.05); ch.forEach((j, n) => {
         const lean = c.reduced ? 0 : 0.28 * sp * (n + 1) / ch.length + 0.012 * Math.max(-10, Math.min(10, accel)) * (n + 1) + (st === 'down' ? 0 : 0);
         const side = c.reduced ? 0 : 0.2 * Math.sin((c.time || 0) * 3 + n * 0.9 + seed) * sp * 0.6 + turnLP * 0.05 * (n + 1);
         const K = 90; const D = 9; j.v[0] += ((lean - j.a[0]) * K - j.v[0] * D) * kk; j.a[0] += j.v[0] * kk; j.v[1] += ((side - j.a[1]) * K - j.v[1] * D) * kk; j.a[1] += j.v[1] * kk;
         j.bone.rotation.set(Math.max(-0.7, Math.min(1.1, j.a[0])), 0, Math.max(-0.6, Math.min(0.6, j.a[1]))); }); }
+      if (attached.lamp && lod < 2) { // the lamp hangs from the fingers like a pendulum: it stays upright whatever the wrist does and swings with the arm, a little behind it
+        const hq = lampQ.identity(); for (let b = bmap.hand_L; b && b !== bmap.hips_root.parent; b = b.parent) hq.premultiply(b.quaternion);
+        const om = dt > 0 && dt < 0.2 && lampPrev !== null ? (cur.rot.upperarm_L[0] + cur.rot.forearm_L[0] - lampPrev) / dt : 0; lampPrev = cur.rot.upperarm_L[0] + cur.rot.forearm_L[0]; const dom = dt > 0 ? (om - lampOm) / dt : 0; lampOm = om;
+        const dr = c.reduced ? 0 : Math.max(-60, Math.min(60, dom)); const k = Math.min(dt, 0.02); const nst = Math.max(1, Math.ceil(dt / k)); const hh = Math.min(dt, 0.1) / nst;
+        for (let i = 0; i < nst; i++) { lamp.vx += (-dr * 0.09 - lamp.x * 46 - lamp.vx * 4.2) * hh; lamp.x += lamp.vx * hh; lamp.vz += (-turnLP * 0.15 + cur.sway * 0 - lamp.z * 46 - lamp.vz * 4.2) * hh; lamp.z += lamp.vz * hh; }
+        lamp.x = Math.max(-0.7, Math.min(0.7, lamp.x)); lamp.z = Math.max(-0.5, Math.min(0.5, lamp.z));
+        lampE.set(lamp.x, 0, lamp.z); lampH.setFromEuler(lampE); attached.lamp.quaternion.copy(hq.invert()).multiply(lampH);
+      }
       if (lod >= 2) { for (const n of ['lamp', 'flame']) if (attached[n]) attached[n].visible = false; }
     };
     H.setLod = (l) => { H.lod = l; mesh.castShadow = l < 2; if (high) { if (l >= 2 && H.priority === 0) H.downgradeHead(); else if (l < 2) H.upgradeHead(); } if (!H.headOn) return; for (const m of headMeshes) { const n = m.name; m.visible = n === 'head-skin' || (n === 'head-eyes' && l < 3) || ((n === 'head-cards' || n === 'head-hair') && l < 3) || (n === 'head-mouth' && l < 1); } };

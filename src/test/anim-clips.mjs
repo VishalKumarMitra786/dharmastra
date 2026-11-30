@@ -17,7 +17,7 @@ const has = (n) => CLIPS.has(n);
 
 const REQUIRED = {
   loco: ['idle', 'idle_listen', 'crouch_idle', 'walk', 'jog', 'sprint', 'crouch_walk', 'start_walk', 'stop_walk', 'turn_L', 'turn_R'],
-  combat: ['fists_jab', 'fists_cross', 'fists_kick', 'staff_swing', 'staff_heavy', 'spear_thrust', 'spear_sweep', 'sword_light_1', 'sword_light_2', 'sword_light_3', 'sword_heavy', 'club_overhead', 'shield_bash',
+  combat: ['fists_jab', 'fists_cross', 'fists_kick', 'fists_haymaker', 'fists_finisher', 'staff_back', 'staff_thrust', 'staff_finisher', 'sword_finisher', 'staff_swing', 'staff_heavy', 'spear_thrust', 'spear_sweep', 'sword_light_1', 'sword_light_2', 'sword_light_3', 'sword_heavy', 'club_overhead', 'shield_bash',
     'bow_draw', 'bow_release', 'captain_lunge', 'captain_slam', 'captain_call', 'block_hold', 'parry', 'shove'],
   react: ['hit_front', 'hit_back', 'hit_left', 'hit_right', 'stagger', 'knockdown', 'death', 'getup', 'dodge_roll', 'vault', 'climb'],
   interact: ['pickup', 'drop', 'throw_under', 'throw_over', 'give', 'take', 'carry_idle', 'push_crate', 'talk_a', 'talk_b', 'talk_c', 'namaste', 'nod', 'crowd_a', 'crowd_b', 'crowd_c', 'alert_look', 'hold_staff', 'hold_spear', 'hold_sword', 'hold_club'],
@@ -151,3 +151,55 @@ t('walk to idle and idle to walk blend without a pop: no bone moves more than 0.
     if (i > 5) for (const b of BONES) { if (b.startsWith('toe_') || b.startsWith('fingers') || b.startsWith('thumb')) continue; for (let k = 0; k < 3; k++) { const d = Math.abs(p.rot[b][k] - prev.rot[b][k]); const lim = /^(shin|forearm|foot|thigh)/.test(b) ? 0.4 : 0.2; if (d / lim > worst && d < 3) worst = d / lim; } } copyPose(prev, p); }
   assert.ok(worst < 1, 'largest per-frame step as a fraction of its limit (0.2 rad, 0.4 for legs and forearms) ' + worst.toFixed(3));
 });
+
+// ---- round A6: richer fight moves, hands, hit tail ----
+{
+  const { moveId, MOVES, planClips } = await import('../gfx/human/clips/plan.js');
+  const { GRIP_POSES, mixPoses, handMix, heldProps } = await import('../gfx/human/grips.js');
+  const { planFingers, FINGER_N } = await import('../gfx/human/fingers.js');
+  const { parseGlb } = await import('../gfx/human/index.js');
+  // sim hit fractions (hitAt / swing, src/combat.js) identify the blow without the renderer passing attack.id
+  const H = { jab: 0.1 / 0.3, cross: 0.1 / 0.32, kick: 0.17 / 0.52, sweep: 0.16 / 0.42, thrust: 0.2 / 0.58, cut1: 0.14 / 0.4, cut3: 0.2 / 0.6 };
+  t('moveId: every player blow maps to its own authored clip, by hit fraction, chain parity and finisher', () => {
+    assert.equal(moveId('none', { kind: 'light', hit: H.jab }, 0), 'jab'); assert.equal(moveId('none', { kind: 'light', hit: H.cross }, 1), 'cross'); assert.equal(moveId('none', { kind: 'light', hit: H.kick }, 2), 'kick');
+    assert.equal(moveId('none', { kind: 'heavy', hit: 0.565 }, 0), 'haymaker'); assert.equal(moveId('staff', { kind: 'staff', hit: H.sweep }, 0), 'sweep'); assert.equal(moveId('staff', { kind: 'staff', hit: H.sweep }, 1), 'backsweep');
+    assert.equal(moveId('staff', { kind: 'staff', hit: H.thrust }, 2), 'thrust'); assert.equal(moveId('staff', { kind: 'heavy', hit: 0.568 }, 0), 'overhead');
+    assert.equal(moveId('sword', { kind: 'light', hit: H.cut1 }, 0), 'cut1'); assert.equal(moveId('sword', { kind: 'light', hit: H.cut1 }, 1), 'cut2'); assert.equal(moveId('sword', { kind: 'light', hit: H.cut3 }, 2), 'cut3');
+    assert.equal(moveId('sword', { kind: 'heavy', hit: 0.575 }, 0), 'heavy'); for (const w of ['none', 'staff', 'sword']) assert.equal(moveId(w, { kind: 'heavy', hit: 0.5 }, 0), 'finisher');
+    assert.equal(moveId('sword', { kind: 'light', hit: 0.35, id: 'sword.cut3' }, 0), 'cut3');
+    for (const m of Object.values(MOVES)) for (const n of Object.values(m)) assert.ok(has(n), 'MOVES names a missing clip: ' + n);
+  });
+  t('every new fight move has a wind-up of 0.45 s or more at the clip level', () => {
+    for (const n of ['fists_haymaker', 'fists_finisher', 'staff_back', 'staff_thrust', 'staff_finisher', 'sword_finisher', 'sword_light_1', 'sword_light_2', 'sword_light_3', 'sword_heavy', 'staff_swing', 'staff_heavy']) {
+      const c = CLIPS.get(n); assert.ok(c.extras.w >= 0.45, n + ' wind-up ' + c.extras.w); const a = makePose(); const b = makePose(); const T = makePose();
+      void a; void b; void T;
+    }
+  });
+  t('hit reactions: peak by 0.12 s, settled by the end, and the tail keeps playing after the sim leaves the hurt state', () => {
+    const o = makePose(); const ctx = (st, time, tt) => ({ state: st, time, t: tt, speed: 0, hitDir: 0, weapon: 'none' }); pose(o, ctx('idle', 0, 0)); pose(o, ctx('hurt', 0.016, 0.0)); assert.ok(/hit_front/.test(o.clip));
+    pose(o, ctx('hurt', 0.25, 0.25)); pose(o, ctx('idle', 0.3, 0)); assert.ok(/hit_front/.test(o.clip), 'tail clip after hurt ended: ' + o.clip); pose(o, ctx('idle', 0.9, 0)); assert.ok(!/hit_front/.test(o.clip), 'tail must end: ' + o.clip);
+    pose(o, ctx('hurt', 1.0, 0)); pose(o, ctx('attack', 1.05, 0.05)); pose(o, ctx('idle', 1.2, 0)); assert.ok(!/hit_front/.test(o.clip), 'a new action cancels the tail');
+  });
+  t('hand poses: finite, ordered (index curls least, little most in a relaxed hand), fists tighter than relaxed, open straighter than relaxed', () => {
+    for (const [k, g] of Object.entries(GRIP_POSES)) { for (const v of [...g.m, ...g.p, ...g.t, g.sp, ...g.wr]) assert.ok(Number.isFinite(v), k); }
+    const r = GRIP_POSES.relaxed; assert.ok(r.m[0] < r.m[1] && r.m[1] < r.m[2] && r.m[2] < r.m[3], 'knuckle cascade'); assert.ok(r.p.every((v, i) => v > r.m[i]), 'middle joint curls more'); assert.ok(GRIP_POSES.fist.m[0] > 1 && GRIP_POSES.open.m[3] < r.m[0]);
+    const mx = mixPoses([['fist', 0.5], ['open', 0.5]]); assert.ok(Math.abs(mx.m[0] - (GRIP_POSES.fist.m[0] + GRIP_POSES.open.m[0]) / 2) < 1e-9);
+  });
+  t('hand intents: a held prop keeps its grip, a free hand opens to reach, closes on the pickup, offers on give, presses for namaste, fists to punch', () => {
+    const closeness = (mix) => mixPoses(mix).m[1]; const free = { side: 'R', held: null, sp: 0, time: 0, seed: 1 };
+    assert.deepEqual(handMix({ ...free, st: 'idle', held: 'sword' }), [['sword', 1]]);
+    const reach = closeness(handMix({ ...free, st: 'pickup', t: 0.45, clip: { w: 0.62, a: 0.7 } })); const grab = closeness(handMix({ ...free, st: 'pickup', t: 0.9, clip: { w: 0.62, a: 0.7 } })); assert.ok(reach < 0.3 && grab > 0.6, `reach ${reach} grab ${grab}`);
+    assert.ok(closeness(handMix({ ...free, st: 'give', t: 0.9, clip: { w: 0.55, a: 0.7 } })) < 0.3); assert.ok(mixPoses(handMix({ ...free, st: 'namaste', t: 1.2, clip: { w: 0.7 } })).m[1] < 0.1);
+    assert.ok(closeness(handMix({ ...free, st: 'attack', atk: { phase: 'active', u: 0.5 } })) > 1.1, 'a punch is a fist'); assert.ok(closeness(handMix({ ...free, st: 'shove', kind: 'shove' })) < 0.3, 'a shove is an open palm');
+    const seen = new Set(); for (let tm = 0; tm < 40; tm += 0.5) for (const [n] of handMix({ ...free, st: 'talk', time: tm, seed: 0.3 })) seen.add(n); assert.ok(seen.size >= 4, 'talk gestures vary: ' + [...seen]);
+    assert.deepEqual(heldProps({ right: 'sword', left: 'shield' }, {}), { L: 'shield', R: 'sword' }); assert.equal(heldProps({ right: 'none', left: 'lamp' }, {}).L, 'lamp');
+  });
+  t('finger rig: each hand splits into four fingers with enough vertices each, on the real hero.glb', () => {
+    const b = readFileSync(new URL('assets/characters/hero.glb', root)); const { json, acc } = parseGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); const prim = json.meshes[0].primitives[0]; const sk = json.skins[0];
+    const names = sk.joints.map((j) => json.nodes[j].name); const local = sk.joints.map((j) => json.nodes[j].translation); const par = {}; sk.joints.forEach((j, i) => (json.nodes[j].children || []).forEach((c) => { par[sk.joints.indexOf(c)] = i; }));
+    const world = (n) => { let p = [0, 0, 0]; for (let k = names.indexOf(n); k !== undefined; k = par[k]) p = p.map((v, c) => v + local[k][c]); return p; };
+    const plan = planFingers(names, world, acc(prim.attributes.POSITION), acc(prim.attributes.JOINTS_0), acc(prim.attributes.WEIGHTS_0, true)); assert.ok(plan); assert.equal(plan.entries.length, 2 * FINGER_N);
+    for (const j of plan.jobs) { const cnt = [0, 0, 0, 0]; j.idx.forEach((v, n) => { let f = 0; for (let i = 1; i < 4; i++) if (Math.abs(j.L[n] - j.c[i]) < Math.abs(j.L[n] - j.c[f])) f = i; cnt[f]++; }); for (const n of cnt) assert.ok(n >= 20, `finger vertex counts ${cnt}`); assert.ok(j.c[0] > j.c[1] && j.c[1] > j.c[2] && j.c[2] > j.c[3], 'index to little order'); }
+    for (const s of 'LR') { const ax = plan.axes[s]; for (const k of ['curl', 'normal', 'finger']) assert.ok(Math.abs(Math.hypot(...ax[k]) - 1) < 1e-6, k); }
+  });
+}

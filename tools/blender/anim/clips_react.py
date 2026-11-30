@@ -5,24 +5,31 @@ NEUTRAL = dict(root_y=-0.05, LF_x=0.16, LF_z=0.22, LF_yaw=-6, RF_x=-0.17, RF_z=-
 
 
 def hit(name, dirn):
-    """A blow lands, 0.7 s: impact at 0.06, peak at 0.16, a step to catch balance, then settle. dirn: front, back, left, right (where the blow came from)."""
-    K = Clip(name, 0.75, kind='hit', dirn=dirn); K.default(**NEUTRAL)
-    K.at(0.0, 'stop', sp_p=3, ch_p=0, hd_p=0, nk_p=0, hip_p=4, root_z=0, root_x=0, sp_r=0, ch_r=0, hd_r=0, hip_r=0, root_y=-0.05, LU_x=1.1, RU_x=1.1)
+    """A blow lands, 0.5 s. The head snaps first (0.04), the torso recoils to its peak at 0.09, the arms flare out for balance, the back foot steps to catch the weight (0.18),
+    then a slower settle back to the guard. The sim's hurt state is only 0.25 s, so the renderer keeps playing the tail (see planClips). dirn: where the blow came from."""
+    K = Clip(name, 0.5, kind='hit', dirn=dirn); K.default(**NEUTRAL)
+    rest = dict(sp_p=3, ch_p=0, hd_p=0, nk_p=0, hip_p=4, root_z=0, root_x=0, sp_r=0, ch_r=0, hd_r=0, hip_r=0, sp_y=0, ch_y=0, root_y=-0.05, LU_x=1.1, RU_x=1.1, LE=REST['forearm_L'][0] / D2R, RE=REST['forearm_R'][0] / D2R,
+                LU_z=REST['upperarm_L'][2] / D2R, RU_z=REST['upperarm_R'][2] / D2R, hd_y=16, LF_x=0.16, RF_x=-0.17, LF_z=0.22, RF_z=-0.20, RF_y=0.0, LF_y=0.0)
+    K.at(0.0, 'stop', **rest)
+    fl = dict(LU_z=-24, RU_z=24, LE=-8, RE=-8)  # arms flare out and bend
     if dirn == 'front':
-        K.at(0.06, sp_p=-6, ch_p=-4, hd_p=-8, root_z=-0.02); K.at(0.16, 'stop', sp_p=-26, ch_p=-16, hd_p=-30, nk_p=-8, hip_p=-8, root_z=-0.12, root_y=-0.09, LU_x=-40, RU_x=-40, LU_z=-62, RU_z=62, LE=-20, RE=-20)
-        K.at(0.26, RF_z=-0.34, RF_y=0.07); K.at(0.36, RF_z=-0.44, RF_y=0.0, root_z=-0.14)
-        K.at(0.50, sp_p=-8, ch_p=-4, hd_p=-8, root_z=-0.10, LU_x=-8, RU_x=-8)
+        K.at(0.04, hd_p=-12, nk_p=-3, sp_p=0, ch_p=-4, root_z=-0.02, LE=24, RE=24, LU_x=-4, RU_x=-4, LU_z=-30, RU_z=30)
+        K.at(0.09, 'stop', sp_p=-14, ch_p=-10, hd_p=-22, nk_p=-6, hip_p=-4, root_z=-0.08, root_y=-0.09, LU_x=-14, RU_x=-14, **fl)
+        K.at(0.18, sp_p=-6, ch_p=-4, hd_p=-8, root_z=-0.10, RF_z=-0.36, RF_y=0.06, hip_p=0, LU_x=-6, RU_x=-6, LU_z=-30, RU_z=30, LE=12, RE=12)
+        K.at(0.30, sp_p=2, ch_p=0, hd_p=-3, root_z=-0.07, RF_z=-0.40, RF_y=0.0, root_y=-0.08)
     elif dirn == 'back':
-        K.at(0.06, sp_p=8, ch_p=4, hd_p=6, root_z=0.02); K.at(0.16, 'stop', sp_p=22, ch_p=10, hd_p=14, nk_p=6, hip_p=12, root_z=0.07, root_y=-0.07, LU_x=22, RU_x=22, LU_z=-52, RU_z=52)
-        K.at(0.30, LF_z=0.40, LF_y=0.05); K.at(0.38, LF_z=0.46, LF_y=0.0)
-        K.at(0.45, sp_p=10, ch_p=4, hd_p=4, root_z=0.05)
+        K.at(0.04, hd_p=10, nk_p=3, sp_p=5, ch_p=2, root_z=0.02, LE=26, RE=26, LU_x=4, RU_x=4)
+        K.at(0.09, 'stop', sp_p=20, ch_p=10, hd_p=18, nk_p=5, hip_p=10, root_z=0.08, root_y=-0.08, LU_x=18, RU_x=18, LU_z=-18, RU_z=18, LE=10, RE=10)
+        K.at(0.18, sp_p=12, ch_p=4, hd_p=6, root_z=0.10, LF_z=0.46, LF_y=0.05, hip_p=6, LU_x=8, RU_x=8)
+        K.at(0.30, sp_p=6, ch_p=1, hd_p=2, root_z=0.07, LF_z=0.48, LF_y=0.0)
     else:
-        s = -1 if dirn == 'left' else 1   # a blow from the left shoves the body to the right
-        K.at(0.06, sp_r=s * 3, root_x=s * 0.01); K.at(0.16, 'stop', sp_r=s * 12, ch_r=s * 8, hd_r=s * 14, hip_r=s * 6, root_x=s * 0.07, sp_y=s * -8, hd_y=16 + s * -14, LU_z=-40 + s * 20, RU_z=40 + s * 20, root_y=-0.06)
-        side = 'R' if s > 0 else 'L'
-        K.at(0.28, **{f'{"L" if s > 0 else "R"}F_x': (0.16 if s > 0 else -0.17) + s * 0.18, f'{"L" if s > 0 else "R"}F_y': 0.04}); K.at(0.38, **{f'{"L" if s > 0 else "R"}F_y': 0.0})
-        K.at(0.45, sp_r=s * 4, ch_r=s * 3, hd_r=s * 5, hip_r=s * 2, root_x=s * 0.03)
-    K.at(0.75, 'stop', sp_p=3, ch_p=0, hd_p=0, nk_p=0, hip_p=4, root_z=0, root_x=0, sp_r=0, ch_r=0, hd_r=0, hip_r=0, root_y=-0.05, sp_y=0, hd_y=16, LU_x=1.1, RU_x=1.1, LU_z=REST['upperarm_L'][2] / D2R, RU_z=REST['upperarm_R'][2] / D2R, LF_x=0.16, RF_x=-0.17, LF_z=0.22, RF_z=-0.20, LF_y=0, RF_y=0)
+        s = -1 if dirn == 'left' else 1   # a blow from the left shoves the body to the right (negative side tilt for a left blow)
+        sw = 'R' if s < 0 else 'L'; opp = 'L' if s < 0 else 'R'
+        K.at(0.04, hd_r=s * 6, sp_r=s * 3, root_x=s * 0.01, LE=26, RE=26, LU_x=-3, RU_x=-3, LU_z=-30, RU_z=30)
+        K.at(0.09, 'stop', sp_r=s * 12, ch_r=s * 8, hd_r=s * 14, hip_r=s * 5, root_x=s * 0.08, sp_y=s * -10, ch_y=s * -8, hd_p=-8, sp_p=1, root_y=-0.08, LU_x=-10, RU_x=-10, **fl)
+        K.at(0.18, sp_r=s * 7, ch_r=s * 4, hd_r=s * 7, hip_r=s * 3, root_x=s * 0.10, **{f'{opp}F_x': (0.16 if opp == 'L' else -0.17) + s * 0.20, f'{opp}F_y': 0.05}, sp_y=s * -4, ch_y=s * -3, LU_x=-4, RU_x=-4)
+        K.at(0.30, sp_r=s * 2, ch_r=s * 1, hd_r=s * 3, hip_r=s * 1, root_x=s * 0.06, **{f'{opp}F_y': 0.0})
+    K.at(0.5, 'stop', **rest)
     return K.render()
 
 

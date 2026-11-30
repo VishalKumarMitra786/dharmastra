@@ -17,6 +17,28 @@ const SWORD = ['sword_light_1', 'sword_light_2', 'sword_light_3'];
 const ARMS = /^(shoulder|upperarm|forearm|hand|thumb|fingers|fingers2)_/;
 export { ARMS };
 
+
+// The player's blows, by the sim's attack ids (src/combat.js): jab cross kick haymaker | sweep backsweep thrust overhead | cut1 cut2 cut3 heavy | finisher.
+// The frame carries attack.id and attack.step, but drivePlayer in renderer3d.js passes only {kind, progress, hit}; with ctx.atk.id (or A.id) given the move is exact. Without it the
+// id is inferred: every blow has its own hit fraction (hitAt / swing: jab .333, cross .3125, kick .327, haymaker .565, sweep .381, thrust .345, overhead .568, cut1 and cut2 .35, cut3 .333,
+// heavy .575, finisher .5), and the two that share one (sweep and backsweep, cut1 and cut2) alternate on the chain counter.
+export const MOVES = {
+  none: { jab: 'fists_jab', cross: 'fists_cross', kick: 'fists_kick', haymaker: 'fists_haymaker', finisher: 'fists_finisher' },
+  staff: { sweep: 'staff_swing', backsweep: 'staff_back', thrust: 'staff_thrust', overhead: 'staff_heavy', finisher: 'staff_finisher' },
+  sword: { cut1: 'sword_light_1', cut2: 'sword_light_2', cut3: 'sword_light_3', heavy: 'sword_heavy', finisher: 'sword_finisher' },
+  spear: { thrust: 'spear_thrust', sweep: 'spear_sweep' }, club: { cut1: 'club_overhead' },
+};
+const near = (a, b) => Math.abs(a - b) < 0.006;
+export function moveId(w, A, chain, st) {
+  if (A.id) return String(A.id).replace(/^(fists|staff|sword)\./, '');
+  const h = A.hit; const heavy = A.kind === 'heavy'; const odd = (chain | 0) % 2 === 1;
+  if (heavy && near(h, 0.5)) return 'finisher';
+  if (w === 'none' || w === 'fists' || w === 'bow') { if (heavy) return 'haymaker'; if (near(h, 0.3125)) return 'cross'; if (near(h, 0.3269)) return 'kick'; if (near(h, 0.3333)) return chain === 1 ? 'cross' : chain === 2 ? 'kick' : 'jab'; return chain === 1 ? 'cross' : chain === 2 ? 'kick' : 'jab'; }
+  if (w === 'staff' || w === 'stick') { if (heavy) return 'overhead'; if (near(h, 0.345)) return 'thrust'; return odd ? 'backsweep' : 'sweep'; }
+  if (w === 'sword' || w === 'blade') { if (heavy) return 'heavy'; if (near(h, 0.3333)) return 'cut3'; return odd ? 'cut2' : 'cut1'; }
+  return heavy ? 'heavy' : 'cut1';
+}
+
 export function planClips(o, c, has, CL) {
   const mem = o.mem || (o.mem = { chain: 0, prev: '', last: 0, mode: 'idle', mt: 0, endT: -9 });
   const st = c.state || 'idle'; const time = c.time || 0; const dt = mem.t0 === undefined ? 0 : Math.max(0, Math.min(0.1, time - mem.t0)); mem.t0 = time;
@@ -24,6 +46,7 @@ export function planClips(o, c, has, CL) {
   const entering = st !== mem.prev; const was = mem.prev; mem.prev = st;
   const L = (name, tt, ww = 1) => ({ name, t: tt, w: ww });
   const ok = (n) => has(n);
+  if (st !== 'hurt' && !['idle', 'alert', 'search', 'crouch'].includes(st)) mem.hitName = null; // any other action ends the tail of a hit reaction
   // ---- combat and reactions (each returns null when its clip is missing, so the procedural pose plays) ----
   const one = (name, tt) => (ok(name) ? { layers: [L(name, tt)], full: true } : null);
   if (st === 'attack' || st === 'shove') {
@@ -33,14 +56,10 @@ export function planClips(o, c, has, CL) {
     const h = A.hit > 0 ? A.hit : 0.4; const p = clamp01(A.progress); const ae = Math.min(1, h + (1 - h) * 0.3);
     const ph = p < h ? ['windup', p / h] : p < ae ? ['active', (p - h) / Math.max(1e-3, ae - h)] : ['recover', (p - ae) / Math.max(1e-3, 1 - ae)];
     const k = A.kind; const chain = A.chain ?? mem.chain;
-    let name;
-    if (k === 'shove' || st === 'shove') name = 'shove';
-    else if (w === 'none' || w === 'fists') name = k === 'heavy' ? 'fists_kick' : FIST[chain % 2];
-    else if (w === 'staff' || w === 'stick') name = k === 'heavy' ? 'staff_heavy' : 'staff_swing';
-    else if (w === 'sword' || w === 'blade') name = k === 'heavy' ? 'sword_heavy' : SWORD[chain];
-    else if (w === 'spear') name = k === 'heavy' ? 'spear_sweep' : 'spear_thrust';
-    else if (w === 'club') name = 'club_overhead';
-    else name = k === 'heavy' ? 'staff_heavy' : 'staff_swing';
+    const id = moveId(w, A, chain, st); // which authored move: see moveId (the frame's attack.id when the renderer passes it, else inferred from the hit fraction)
+    let name = MOVES[w === 'stick' ? 'staff' : w === 'blade' ? 'sword' : w === 'fists' ? 'none' : w]?.[id];
+    if (st === 'shove' || k === 'shove') name = c.shield && ok('shield_bash') ? 'shield_bash' : 'shove';
+    else if (!name) name = w === 'club' ? 'club_overhead' : w === 'spear' ? (k === 'heavy' ? 'spear_sweep' : 'spear_thrust') : (k === 'heavy' ? 'staff_heavy' : 'staff_swing');
     if (!ok(name)) return null; const cl = CL.get(name); return { layers: [L(name, phaseTime(cl, ph[0], ph[1]))], full: true, snap: 30 };
   }
   if (st === 'windup' || st === 'strike' || st === 'recover') { // enemy attacks
@@ -61,6 +80,7 @@ export function planClips(o, c, has, CL) {
     if (st === 'stagger') return one('stagger', t);
     const d = c.hitDir || 0; const a = ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI); // radians the blow came from, relative to facing: 0 = front
     const name = a < Math.PI / 4 || a >= 7 * Math.PI / 4 ? 'hit_front' : a < 3 * Math.PI / 4 ? 'hit_left' : a < 5 * Math.PI / 4 ? 'hit_back' : 'hit_right';
+    mem.hitName = name; mem.hitT = t; mem.hitAt = time; // remembered: the sim's hurt state is shorter than the reaction, so the rest of it plays on over locomotion (see the tail below)
     return one(name, t);
   }
   if (st === 'down' || st === 'death') return one('death', t);
@@ -98,6 +118,10 @@ export function planClips(o, c, has, CL) {
     const tr = c.turnRate || 0;
     if (!mem.turn && v < 0.25 && Math.abs(tr) > 1.6 && mem.mode === 'idle') { mem.turn = tr > 0 ? 'turn_L' : 'turn_R'; mem.tt = 0; }
     if (mem.turn) { const cl = CL.get(mem.turn); mem.tt += dt; if (mem.tt > cl.dur || v > 0.5) mem.turn = null; else layers.push(L(mem.turn, mem.tt, smooth(mem.tt / 0.12) * (1 - smooth((mem.tt - cl.dur * 0.75) / (cl.dur * 0.25))))); }
+  }
+  if (mem.hitName && ok(mem.hitName)) { // the tail of a hit reaction: the recoil settles over the legs' normal pose instead of snapping off when the sim's hurt state ends
+    const hc = CL.get(mem.hitName); const tt = mem.hitT + (time - mem.hitAt); const rem = hc.dur - mem.hitT;
+    if (tt < hc.dur) { const f = 1 - smooth((tt - mem.hitT) / Math.max(0.05, rem) * 1.1 - 0.15); layers.push(L(mem.hitName, tt, f)); } else mem.hitName = null;
   }
   return { layers, loco: true, carryArms: true };
 }

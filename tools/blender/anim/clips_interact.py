@@ -105,12 +105,12 @@ def talk(name, seed):
 
 
 def namaste():
-    K = Clip('namaste', 3.0, kind='greet'); K.default(**ST); K.default(RH_w=1, LH_w=1, LG=0.0, RG=0.0)
+    K = Clip('namaste', 3.0, kind='greet'); K.default(**ST); K.default(RH_w=1, LH_w=1, LG=0.0, RG=0.0, LE_b=-55, RE_b=55)
     K.at(0.0, 'stop', RH_x=-0.18, RH_y=-0.30, RH_z=0.10, LH_x=0.18, LH_y=-0.30, LH_z=0.10, sp_p=0, hd_p=0, ch_p=0)
-    K.at(0.7, 'stop', RH_x=-0.03, RH_y=-0.16, RH_z=0.30, LH_x=0.03, LH_y=-0.16, LH_z=0.30, sp_p=2, hd_p=2, ch_p=1)
-    K.at(1.3, 'stop', sp_p=12, ch_p=5, hd_p=14, RH_x=-0.03, RH_y=-0.17, RH_z=0.31, LH_x=0.03, LH_y=-0.17, LH_z=0.31, hip_p=4)
+    K.at(0.7, 'stop', RH_x=-0.025, RH_y=-0.08, RH_z=0.27, LH_x=0.025, LH_y=-0.08, LH_z=0.27, sp_p=2, hd_p=2, ch_p=1)
+    K.at(1.3, 'stop', sp_p=12, ch_p=5, hd_p=14, RH_x=-0.025, RH_y=-0.09, RH_z=0.28, LH_x=0.025, LH_y=-0.09, LH_z=0.28, hip_p=4)
     K.at(1.9, 'stop', sp_p=12, ch_p=5, hd_p=14, hip_p=4)
-    K.at(2.4, 'stop', sp_p=2, hd_p=2, ch_p=1, hip_p=0, RH_x=-0.03, RH_y=-0.16, RH_z=0.30, LH_x=0.03, LH_y=-0.16, LH_z=0.30)
+    K.at(2.4, 'stop', sp_p=2, hd_p=2, ch_p=1, hip_p=0, RH_x=-0.025, RH_y=-0.08, RH_z=0.27, LH_x=0.025, LH_y=-0.08, LH_z=0.27)
     K.at(3.0, 'stop', RH_x=-0.18, RH_y=-0.30, RH_z=0.10, LH_x=0.18, LH_y=-0.30, LH_z=0.10, sp_p=0, hd_p=0, ch_p=0)
     return K.render()
 
