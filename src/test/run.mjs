@@ -15,6 +15,7 @@ import './hero-assets.mjs';
 import './anim-clips.mjs';
 import './tier.mjs';
 import './highpack.mjs';
+import './citizens3d.mjs';
 
 const results = [];
 const queue = [];

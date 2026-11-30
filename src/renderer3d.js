@@ -16,6 +16,7 @@ import { softDisc, skyMap } from './gfx/surfaces.js';
 import { TIER_BUDGET, renderRatio, classifyBench, readBenchCache, writeBenchCache, createGovernor } from './gfx/tier.js';
 import { runBenchmark } from './gfx/bench.js';
 import { createWorldProps, PROP_UNITS, PROP_LONG } from './gfx/city-props.js';
+import { createCitizens } from './gfx/city-citizens.js';
 import { followCamera, createCameraState, createOrbit, thirdPersonView, enemyIcon, vaultHop, burstSpec, burstColor, MAX_PARTICLES } from './camera.js';
 
 const CP = {
@@ -245,7 +246,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
         const ring = null; const deb = wprops.debris(p.kind); deb.scale.setScalar(PROP_UNITS); deb.visible = false; root.add(deb);
         n = { kind: p.kind, root, prop, hold, ring, deb, long }; propNodes.set(p.id, n); propsGroup.add(root);
       }
-      const held = p.state === 'held' || p.holder; n.root.visible = !held;
+      const held = p.state === 'held' || p.holder || cz.carried.has(p.id); n.root.visible = !held;
       if (held) continue;
       const broken = p.state === 'broken' || p.crack >= 3; const thrown = p.state === 'thrown';
       n.root.position.set(p.x, thrown ? 10 + (p.z || 0) * 34 : 0, p.y); n.root.rotation.y = -(p.angle || 0);
@@ -332,6 +333,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   // Time warp for the people (hit-stop freezes, slow motion scales); replaced by the animator's warpDt when the human kit loads.
   let warpDt = (dt, o) => (o && o.hitstop > 0 ? 0 : dt * ((o && o.timeScale) || 1));
   const HITSTOP_S = 0.05; // the frame carries a flag, the clips want seconds left; the tremor scales with it
+  const TAU2 = Math.PI * 2;
   const wrapPi = (a) => { a = (a + Math.PI) % (2 * Math.PI); if (a < 0) a += 2 * Math.PI; return a - Math.PI; };
   let frameHs = 0; let lastHeroAng = null; let heroNow = 0; // wall-clock phase for the hit-stop tremor (sim time is frozen then)
   const lookAt = (ax, ay, ang, tx, ty, max) => { const dx = tx - ax; const dy = ty - ay; const d = Math.hypot(dx, dy); if (d > max || d < 1) return null; return { yaw: wrapPi(Math.atan2(dy, dx) - ang), pitch: 0, amount: 1 - d / max * 0.4 }; };
@@ -341,6 +343,13 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   };
   function wrapHuman(L, scale = 1) { const H = kit.spawn(L); const g = new THREE.Group(); H.root.rotation.y = Math.PI / 2; g.add(H.root); if (scale !== 1) g.scale.setScalar(scale); g.userData = { H, human: true }; return g; }
   function enemyHuman(kind, slot) { const [role, ov] = ENEMY_LOOK[kind] || ENEMY_LOOK.raider; return wrapHuman(humanLib.makeLook(role, 300 + slot * 7 + kind.length, { override: ov }), kind === 'captain' ? 1.1 : 1); }
+  // Citizens and companions (docs/review/citizen-hooks.md): drawn by src/gfx/city-citizens.js with the same human kit.
+  function attachProp(H, kind) { // a carried prop in the hands, the way stepHeld puts one in the hero's
+    const mesh = wprops.make(kind); const bone = LEFT.has(kind) ? H.bones.hand_L : H.bones.hand_R; const gk = GRIP_OF[kind]; const gr = gk && gripTable?.[gk];
+    if (CARRY.has(kind) || !gr) { mesh.position.set(0.02, -0.04, 0.12); mesh.rotation.set(0, 0, 0); mesh.scale.setScalar(CARRY.has(kind) ? 0.7 : 1); } else { mesh.position.set(...gr.pos); mesh.rotation.set(...gr.rot); }
+    bone?.add(mesh); return mesh;
+  }
+  const cz = createCitizens({ THREE, parent: () => built, human: () => (kit && humanLib ? { kit, lib: humanLib } : null), wrapHuman, shadowed, wedgeGeo, attachProp, level: () => qual.level });
   const flashMat = (H, f) => { H.atlas.mat.emissive.setRGB(f, f * 0.9, f * 0.8); };
 
   // ---- People ----------------------------------------------------------------------------------------------------------
@@ -448,7 +457,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     scene.remove(built);
     const shared = new Set(geoCache.values());
     built.traverse((o) => { if (o.geometry && !shared.has(o.geometry)) o.geometry.dispose?.(); });
-    built = null; lampBatch = null; obstacleGroup = null; obstacleSig = -1; enemies.length = 0; pickups.length = 0; targets3.length = 0; arrows3.length = 0; guards.length = 0; npcs.length = 0; cps.length = 0; lamps.length = 0; boats.length = 0; statics.length = 0;
+    built = null; lampBatch = null; obstacleGroup = null; obstacleSig = -1; enemies.length = 0; pickups.length = 0; targets3.length = 0; arrows3.length = 0; guards.length = 0; npcs.length = 0; cps.length = 0; lamps.length = 0; boats.length = 0; statics.length = 0; cz.reset();
     skyTex?.dispose(); groundTex?.dispose(); waterTex?.dispose(); skyTex = groundTex = waterTex = null;
   }
 
@@ -567,7 +576,8 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     const bottoms = [0xf3ead6, 0xe8dcc0, 0x5a3a22, 0xc9b890];
     const skins = [0xc68a5a, 0xb07448, 0xd9a070, 0x9a6440];
     const crowdCap = { low: 4, medium: 8, high: 16 }[qual.level] ?? 8; // skinned people are the biggest triangle cost, so the crowd follows the tier
-    const n = segs.length ? Math.min(qual.profile.crowd, crowdCap, Math.floor(segs.length * 1.2)) : 0;
+    const hasCit = !!(w.citizenDefs && w.citizenDefs.length); // the bazaar's named people are drawn too: a thinner ambient crowd keeps the triangle count down
+    const n = segs.length ? Math.min(qual.profile.crowd, crowdCap, Math.floor(segs.length * 1.2)) >> (hasCit ? 1 : 0) : 0;
     for (let k = 0; k < n; k++) {
       const s = segs[Math.floor(rand() * segs.length)];
       const kind = k % 5;
@@ -800,7 +810,18 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
 
   // One enemy from the frame: the human's pose follows the attack phase, the ground wedge shows the reach and arc, the archer's aim line is drawn, the
   // shield is raised while guarding, an OPEN marker shows after a parry, and a hit gives a flinch and a short shove away from the player.
-  let parryT = 0;
+  // Talk camera: from behind the hero's shoulder toward the person. Phone portrait: the sheet covers the lower half, so the person is framed in the upper half.
+  const TALK_SECS = 0.55; let talkBlend = 0; let talkAt = null; const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+  function talkView(c, f, portrait) {
+    const dx = f.x - c.x; const dy = f.y - c.y; const d = Math.hypot(dx, dy) || 1; const fx = dx / d; const fz = dy / d; const rx = -fz; const rz = fx;
+    let px = c.x; let pz = c.y; const tries = [[92, 30], [76, 24], [60, -26], [44, 14], [28, -20], [14, 0], [0, 0]];
+    for (const [back, side] of tries) { px = c.x - fx * back + rx * side; pz = c.y - fz * back + rz * side; if (!blocked || !blocked(px, pz)) break; }
+    const k = portrait ? 1 : 0;
+    return { position: { x: px, y: 66, z: pz }, target: { x: f.x - rx * (portrait ? 6 : 20) + fx * 6, y: portrait ? 18 : 8, z: f.y - rz * (portrait ? 4 : 16) + fz * 6 + k * 0 } };
+  }
+  let parryT = 0; let heroAct = null; let heroHitDir = 0; // a short scripted action for the hero (pick-up, throw, give, take, namaste) and where the last blow came from
+  const UNDERHAND = new Set(['clay-pot', 'stone', 'oil-lamp']);
+  const nowS = () => performance.now() / 1000;
   function drivePlayer(frame, c, P, A, swinging, pr, gdt, dt, calm, t, moving) {
     const H = hero.userData.H; const pst = P ? P.state : 'idle'; const weapon = P ? P.weapon : 'none';
     if (weapon !== heroWeapon) { lastWeapon = weapon; buildHero(); return; } // a different weapon in hand: respawn with that prop (geometry and textures are cached)
@@ -819,6 +840,8 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     else if (pst === 'block') ps = parryT > 0 ? 'parry' : 'block';
     else if (pst === 'aim' || pst === 'dodge' || pst === 'hurt' || pst === 'vault' || pst === 'climb' || pst === 'crouch') ps = pst;
     if (['dodge', 'hurt', 'vault', 'climb', 'block', 'parry', 'aim', 'finisher', 'attack', 'shove'].includes(pst)) ctx.stateT = P.stateT;
+    if (ps === 'hurt') ctx.hitDir = heroHitDir;
+    if (ps === 'idle' && heroAct) { const el = nowS() - heroAct.t0; if (el < heroAct.dur && (c.speed || 0) < 40) { ps = heroAct.state; ctx.stateT = el + (heroAct.skip || 0); if (heroAct.underhand !== undefined) ctx.underhand = heroAct.underhand; } else if (el >= heroAct.dur) heroAct = null; }
     ctx.state = ps;
     H.update(H.primed ? gdt : 1 / 60, ctx); H.primed = true;
   }
@@ -882,8 +905,15 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
     if (frame === lastEventsFrame) return; // the same frame object drawn twice must not repeat its one-shot events
     lastEventsFrame = frame;
     const ev = frame.events; if (!ev || !ev.length) return;
+    const heroDo = (state, dur, extra) => { heroAct = { state, t0: nowS(), dur, ...extra }; };
     for (let i = 0; i < ev.length; i++) {
       const e = ev[i]; if (!e) continue;
+      cz.event(e, heroDo);
+      if (e.type === 'hurt' && frame.chariot) heroHitDir = (((frame.chariot.angle - (e.dir || 0)) % TAU2) + TAU2) % TAU2; // 0 = front, pi/2 = from the left (animator hook 1)
+      else if (e.type === 'prop-pickup') heroDo('pickup', 1.3);
+      else if (e.type === 'prop-throw') heroDo('throw', 0.9, { underhand: UNDERHAND.has(e.kind), skip: 0.38 }); // the release frame is at 0.5 to 0.64 s: start just before it, the sim has already spawned the prop
+      else if (e.type === 'prop-drop' && e.by === 'player') heroDo('drop', 1.1);
+      if (e.type === 'ally-hit') { const sp = burstSpec('hit-enemy', calm); if (sp) burst(sp, e.x || 0, e.y || 0, burstColor(sp, frame.blood), 30); for (const en of enemies) if (en.id === e.id) en.flash = 1; continue; }
       if (e.type === 'parry') parryT = 0.3;
       if (e.type === 'prop-shatter' || e.type === 'prop-break') { burst({ n: calm ? 5 : 14, speed: 0.9, life: 0.6 }, e.x || 0, e.y || 0, e.type === 'prop-shatter' ? 0xb4663f : 0x8a6a44, 14); continue; } // clay shards, wood splinters
       const spec = burstSpec(e.type, calm); if (!spec) continue;
@@ -891,7 +921,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
       if (e.type === 'hit-enemy' || e.type === 'enemy-down') {
         let best = null; let bd = 60 * 60;
         for (let k = 0; k < enemies.length; k++) { const en = enemies[k]; const d = (en.x - e.x) ** 2 + (en.y - e.y) ** 2; if (d < bd) { bd = d; best = en; } }
-        if (best) { best.flash = 1; if (kit) { best.hurtT = 0.3; best.kb = 1; const fe = frame.enemies && frame.enemies.find((q) => q.id === best.id); best.hitDir = e.dir !== undefined && fe ? ((e.dir + Math.PI - fe.angle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) : 0; } }
+        if (best) { best.flash = 1; if (kit) { best.hurtT = 0.3; best.kb = 1; const fe = frame.enemies && frame.enemies.find((q) => q.id === best.id); best.hitDir = e.dir !== undefined && fe ? ((fe.angle - (e.dir + Math.PI)) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) : 0; } }
       }
     }
   }
@@ -923,7 +953,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
   });
   // Load the human kit after the first frame; when it arrives the world is rebuilt once with the authored people.
   Promise.all([import('./gfx/human/index.js'), import('./gfx/human/looks.js'), import('./gfx/human/anim.js')]).then(async ([m, lk, an]) => {
-    try { if (an && an.warpDt) warpDt = an.warpDt; const k = await m.createHumanKit(THREE, { atlas: 512 }); if (disposed) { k.dispose(); return; } humanLib = lk; gripTable = m.GRIPS; kit = k; if (world) loadWorld(world); } catch (err) { console.warn('human kit unavailable, drawing the simple people', err); }
+    try { if (an && an.warpDt) warpDt = an.warpDt; const k = await m.createHumanKit(THREE, { atlas: 512, tier: qual.level }); if (disposed) { k.dispose(); return; } humanLib = lk; gripTable = m.GRIPS; kit = k; if (world) loadWorld(world); } catch (err) { console.warn('human kit unavailable, drawing the simple people', err); }
   });
 
   // Settings override: Automatic, Low, Medium or High (the select #set-quality in the Settings screen). Saved in localStorage; applied live where it can be
@@ -1054,7 +1084,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
       handleEvents(frame, calm);
       stepParticles(dt);
       stepAmbient(t, frame.chariot.x, frame.chariot.y, calm, theme.rain);
-      stepProps(frame, dt, calm, t); stepHeld(frame, calm, t);
+      cz.update(frame, dt, gdt, calm, frame.chariot); stepProps(frame, dt, calm, t); stepHeld(frame, calm, t);
 
       const c = frame.chariot; // the player (field name kept from the first prototype)
       hero.position.set(c.x, 0, c.y);
@@ -1117,7 +1147,7 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
         if (d < 46 && d > 0.01) { x += (dx / d) * (46 - d) * 0.7; y += (dy / d) * (46 - d) * 0.7; }
         n.g.position.set(x, 0, y); n.g.rotation.y = -Math.atan2((s.by - s.ay) * dir, (s.bx - s.ax) * dir);
         if (n.H) { // townspeople far away are not animated; mid distance skips the cloth and hair springs
-          if ((d < 900 && gdt > 0) || !n.H.primed) { n.H.setLod(d > 450 ? 2 : d > 260 ? 1 : 0); n.H.update(gdt || 1 / 60, { state: n.idle ? 'talk' : 'idle', speed: calm || n.idle ? 0 : n.speed, time: t, reduced: calm, moving: !(calm || n.idle) }); n.H.primed = true; }
+          if ((d < 900 && gdt > 0) || !n.H.primed) { n.H.setLod(d > (world && world.citizenDefs && world.citizenDefs.length ? 140 : 450) ? 2 : d > 260 ? 1 : 0); n.H.update(gdt || 1 / 60, { state: n.idle ? 'talk' : 'idle', speed: calm || n.idle ? 0 : n.speed, time: t, reduced: calm, moving: !(calm || n.idle) }); n.H.primed = true; }
         } else animate(n.g, calm || n.idle ? 0 : n.speed * dt, calm || n.idle ? 0 : 0.6, t);
       });
 
@@ -1160,8 +1190,18 @@ export function createRenderer3D(canvas, THREE, { onContextLost } = {}) {
         view = thirdPersonView(c, orbit, dt, blocked, calm);
       } else view = followCamera(camState, c, dt, calm);
       const sh = calm ? 0 : frame.effects.shake * 5;
+      { // Talk framing: while the sheet is open for a person, the camera eases to an over-the-shoulder shot of them, and back when it closes (reduced motion: it snaps)
+        const tf = frame.citizens && frame.citizens.find((q) => q.talking); if (tf) talkAt = { x: tf.x, y: tf.y };
+        const goal = tf ? 1 : 0; talkBlend = calm ? goal : talkBlend + clampN(goal - talkBlend, -dt / TALK_SECS, dt / TALK_SECS);
+        if (talkBlend > 0.001 && talkAt) {
+          const e = talkBlend * talkBlend * (3 - 2 * talkBlend); const tv = talkView(c, talkAt, camera.aspect < 1);
+          view.position.x += (tv.position.x - view.position.x) * e; view.position.y += (tv.position.y - view.position.y) * e; view.position.z += (tv.position.z - view.position.z) * e;
+          view.target.x += (tv.target.x - view.target.x) * e; view.target.y += (tv.target.y - view.target.y) * e; view.target.z += (tv.target.z - view.target.z) * e;
+        }
+      }
       camera.position.set(view.position.x + (Math.random() - 0.5) * sh, view.position.y + (Math.random() - 0.5) * sh, view.position.z);
       camera.lookAt(view.target.x, view.target.y, view.target.z);
+      camera.updateMatrixWorld(); cz.updateMarkers(camera, lastSize.h, calm, c, lastSize.w);
       for (let i = 0; i < enemies.length; i++) { // icons face the camera; patrol and down show none
         const ic = enemies[i].icons; const live = i < nE && enemies[i].g.visible;
         const kind = live ? enemyIcon(E[i].state) : null;
